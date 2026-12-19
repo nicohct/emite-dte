@@ -1,0 +1,9 @@
+pnpm-lock.yaml
+LICENSE
+privado/
+**/dist/
+**/node_modules/
+**/*.html
+docs/
+*.md
+.dev/

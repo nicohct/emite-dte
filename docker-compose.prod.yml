@@ -1,0 +1,184 @@
+# Emite DTE — producción / certificación en un servidor.
+#
+#   docker compose -p emite-dte-prod -f docker-compose.prod.yml up -d --build
+#
+# Sólo `app` publica un puerto, y sólo en loopback (APP_PORT, 8081 por defecto): detrás va un
+# túnel (Cloudflare) o un proxy. Para un VPS con IP pública, el perfil `edge` agrega un Caddy
+# con TLS automático:  --profile edge up -d   (requiere DOMAIN y ACME_EMAIL en .env).
+# postgres y gotenberg nunca publican puertos. El código va horneado en la imagen: un cambio
+# exige `up -d --build`, no `restart`. Cada `up` aplica antes las migraciones pendientes (servicio
+# `migrar`); el primer administrador se crea con
+#   docker compose -p … -f docker-compose.prod.yml run --rm app node dist/cli/crear-usuario.js --email … --nombre …
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+
+services:
+  # Aplica las migraciones pendientes y termina; app y worker esperan a que termine bien.
+  migrar:
+    image: emite-dte-app:local
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-unknown}
+    command:
+      - ./node_modules/.bin/prisma
+      - migrate
+      - deploy
+      - --schema
+      - node_modules/@emite-dte/database/prisma/schema.prisma
+    environment:
+      DATABASE_URL: postgresql://emite:${DB_PASSWORD}@postgres:5432/${DB_NAME}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *default-logging
+    restart: 'no'
+
+  app:
+    image: emite-dte-app:local
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-unknown}
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      DATABASE_URL: postgresql://emite:${DB_PASSWORD}@postgres:5432/${DB_NAME}
+      GOTENBERG_URL: http://gotenberg:3000
+      WEB_DIST: /app/public
+      FILES_DIR: /data/archivos
+      TZ: America/Santiago
+      # CONECTOR_URL llega del .env: con `--profile conector`, http://conector:8080 enciende la
+      # sección «Conector» (el panel del conector reenviado por la red interna); vacía, no existe.
+    ports:
+      - '127.0.0.1:${APP_PORT:-8081}:3000'
+    volumes:
+      - archivos:/data/archivos
+    depends_on:
+      migrar:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      gotenberg:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'node -e "fetch(''http://localhost:3000/api/v1/salud'').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"'
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging: *default-logging
+    restart: unless-stopped
+
+  worker:
+    image: emite-dte-app:local
+    command: ['node', 'dist/worker.js']
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://emite:${DB_PASSWORD}@postgres:5432/${DB_NAME}
+      GOTENBERG_URL: http://gotenberg:3000
+      FILES_DIR: /data/archivos
+      TZ: America/Santiago
+    volumes:
+      - archivos:/data/archivos
+    depends_on:
+      app:
+        condition: service_healthy
+    logging: *default-logging
+    restart: unless-stopped
+
+  # Conector de Emite DTE (ADR-030 y ADR-031): proceso aparte, en
+  # su propio repositorio (`emite-dte-conector`) clonado junto a esta carpeta. Sólo arranca con
+  # `--profile conector`; sus credenciales van en conector.env (600, junto al .env). Habla con la
+  # API por la red interna y recibe los webhooks en http://conector:8080/webhooks, sin exponer
+  # nada. `CONECTOR_ALIAS` agrega otro nombre de red al servicio, para webhooks registrados con un
+  # nombre anterior.
+  conector:
+    build: ../emite-dte-conector
+    profiles: [conector]
+    env_file: conector.env
+    environment:
+      EMITE_URL: http://app:3000
+      ESTADO_RUTA: /datos/estado.sqlite
+      TZ: America/Santiago
+    volumes:
+      - conector_datos:/datos
+    networks:
+      default:
+        aliases: ['${CONECTOR_ALIAS:-conector}']
+    depends_on:
+      app:
+        condition: service_healthy
+    logging: *default-logging
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: emite
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+      TZ: America/Santiago
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U emite -d ${DB_NAME}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    logging: *default-logging
+    restart: unless-stopped
+
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    command:
+      - 'gotenberg'
+      - '--chromium-max-concurrency=2'
+      - '--chromium-max-queue-size=8'
+      - '--api-timeout=30s'
+    mem_limit: 1g
+    healthcheck:
+      test: ['CMD', 'curl', '-f', 'http://localhost:3000/health']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging: *default-logging
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ['edge']
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    environment:
+      DOMAIN: ${DOMAIN:-}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@localhost}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    logging: *default-logging
+    restart: unless-stopped
+
+volumes:
+  pg_data:
+  archivos:
+  conector_datos:
+  caddy_data:
+  caddy_config:

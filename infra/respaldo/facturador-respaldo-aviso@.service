@@ -1,0 +1,11 @@
+# Aviso por correo cuando falla facturador-respaldo@%i.service (su OnFailure=).
+# Se instala junto con las unidades del respaldo (ver facturador-respaldo@.service). Probar:
+#   bash infra/respaldo/aviso-falla.sh facturador-prod --prueba     (desde la carpeta del clon)
+[Unit]
+Description=Aviso de falla del respaldo de Emite DTE (%i)
+
+[Service]
+Type=oneshot
+User=facturador
+Environment=CLON=/opt/facturador
+ExecStart=/bin/bash ${CLON}/infra/respaldo/aviso-falla.sh %i

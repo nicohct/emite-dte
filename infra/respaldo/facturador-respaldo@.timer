@@ -1,0 +1,10 @@
+[Unit]
+Description=Respaldo diario de Emite DTE (%i)
+
+[Timer]
+OnCalendar=*-*-* 02:45:00
+# Si el servidor estaba apagado a esa hora, respalda al encender.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

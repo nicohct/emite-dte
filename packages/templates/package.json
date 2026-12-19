@@ -1,0 +1,15 @@
+{
+  "name": "@emite-dte/templates",
+  "version": "0.1.0",
+  "description": "Plantillas HTML/CSS de los documentos impresos de Emite DTE",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "build": "echo \"templates: sin build\"",
+    "typecheck": "echo \"templates: sin typecheck\"",
+    "test": "echo \"templates: sin pruebas\""
+  }
+}

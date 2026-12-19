@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="es-CL">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- Sin esto, un navegador de teléfono arma la vista previa a 980 px y la hoja (8,5 in) se corta. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{dte.titulo}} N° {{dte.folio}}</title>
+    <style>
+      :root {
+        {{{estilo.variables}}}
+      }
+      {{{css}}}
+    </style>
+  </head>
+  <body class="{{estilo.clases}}">
+    {{#*inline "referencias"}}
+    {{#if dte.referencias.length}}
+    <div class="referencias-marco">
+      {{#if config.referencias.titulo}}<p class="titulo-referencias">{{config.referencias.titulo}}</p>{{/if}}
+      <table class="referencias">
+        <thead>
+          <tr>
+            <th>{{config.referencias.titulos.documento}}</th>
+            <th>{{config.referencias.titulos.folio}}</th>
+            {{#if estilo.referencias.fecha}}<th>{{config.referencias.titulos.fecha}}</th>{{/if}}
+            {{#if estilo.referencias.razon}}<th class="col-razon">{{config.referencias.titulos.razon}}</th>{{/if}}
+          </tr>
+        </thead>
+        <tbody>
+          {{#each dte.referencias}}
+          <tr>
+            <td>{{tipoDocumentoNombre}}</td>
+            <td>{{folio}}</td>
+            {{#if ../estilo.referencias.fecha}}<td>{{fecha}}</td>{{/if}}
+            {{#if ../estilo.referencias.razon}}<td class="col-razon">{{razon}}</td>{{/if}}
+          </tr>
+          {{/each}}
+        </tbody>
+      </table>
+    </div>
+    {{/if}}
+    {{/inline}}
+    <div class="hoja">
+      <header class="encabezado">
+        <div class="emisor">
+          {{#if config.logo.dataUrl}}<img class="logo" src="{{config.logo.dataUrl}}" alt="" />{{/if}}
+          <div class="emisor-datos">
+            <h1>{{dte.emisor.razonSocial}}</h1>
+            {{#if config.encabezado.mostrarGiro}}<p class="giro">{{dte.emisor.giro}}</p>{{/if}}
+            {{#if config.encabezado.mostrarDireccion}}<p class="dato">{{dte.emisor.direccion}}, {{dte.emisor.comuna}}{{#if dte.emisor.ciudad}} - {{dte.emisor.ciudad}}{{/if}}</p>{{/if}}
+            {{#if config.encabezado.mostrarContacto}}
+            <p class="dato">
+              {{#if dte.emisor.telefono}}Teléfono: {{dte.emisor.telefono}}{{/if}}
+              {{#if dte.emisor.correo}} · {{dte.emisor.correo}}{{/if}}
+            </p>
+            {{/if}}
+          </div>
+        </div>
+        {{#if comercial}}
+        <div class="recuadro-sii recuadro-cotizacion">
+          <p class="titulo">{{dte.titulo}}</p>
+          <p class="folio">N° {{dte.folio}}</p>
+          {{#if comercial.recuadro}}<p class="oficina">{{comercial.recuadro}}</p>{{/if}}
+        </div>
+        {{else}}
+        <div class="recuadro-sii" data-sii="obligatorio">
+          <p class="rut">R.U.T.: {{dte.emisor.rutConPuntos}}</p>
+          <p class="titulo">{{dte.titulo}}</p>
+          <p class="folio">N° {{dte.folio}}</p>
+          <p class="oficina">S.I.I. - {{emisorImpreso.oficinaSii}}</p>
+        </div>
+        {{/if}}
+      </header>
+
+      {{#each estilo.textos.bajoEncabezado}}<div class="texto-libre texto-borde-{{borde}}{{#if fondo}} texto-fondo{{/if}}">{{#if titulo}}<p class="texto-titulo">{{titulo}}</p>{{/if}}{{#if contenido}}<p class="texto-contenido">{{contenido}}</p>{{/if}}</div>{{/each}}
+
+      <section class="datos">
+        {{#if config.receptor.titulo}}<p class="titulo-receptor">{{config.receptor.titulo}}</p>{{/if}}
+        {{#if estilo.receptor.tabla}}
+        <table class="receptor">
+          <tr><th>{{etiquetas.receptor}}</th><td>{{dte.receptor.razonSocial}}</td><th>Fecha emisión</th><td>{{dte.fechaEmisionLarga}}</td></tr>
+          <tr><th>{{etiquetas.rut}}</th><td>{{dte.receptor.rutConPuntos}}</td><th>{{#if dte.esGuia}}Traslado{{else}}Forma de pago{{/if}}</th><td>{{#if dte.esGuia}}{{dte.guia.indTraslado}}{{else}}{{dte.formaPago}}{{/if}}</td></tr>
+          {{#if config.receptor.mostrarGiro}}<tr><th>Giro</th><td>{{dte.receptor.giro}}</td><th>{{#if dte.esGuia}}Despacho{{else}}{{etiquetas.vencimiento}}{{/if}}</th><td>{{#if dte.esGuia}}{{dte.guia.tipoDespacho}}{{else}}{{dte.fechaVencimiento}}{{/if}}</td></tr>{{/if}}
+          <tr><th>Dirección</th><td>{{dte.receptor.direccion}}</td><th>Comuna</th><td>{{dte.receptor.comuna}}{{#if dte.receptor.ciudad}} - {{dte.receptor.ciudad}}{{/if}}</td></tr>
+          {{#if config.receptor.mostrarContacto}}<tr><th>Contacto</th><td>{{dte.receptor.contacto}}</td><th>Correo</th><td>{{dte.receptor.correo}}</td></tr>{{/if}}
+        </table>
+        {{else}}
+        <div class="receptor">
+          <div class="receptor-col">
+            {{#if estilo.receptor.bloque}}
+            <p class="receptor-nombre">{{dte.receptor.razonSocial}}</p>
+            <p><span class="et">{{etiquetas.rut}}</span> {{dte.receptor.rutConPuntos}}{{#if config.receptor.mostrarGiro}}{{#if dte.receptor.giro}} · {{dte.receptor.giro}}{{/if}}{{/if}}</p>
+            <p>{{dte.receptor.direccion}}{{#if dte.receptor.comuna}}, {{dte.receptor.comuna}}{{/if}}{{#if dte.receptor.ciudad}} - {{dte.receptor.ciudad}}{{/if}}</p>
+            {{#if config.receptor.mostrarContacto}}{{#if dte.receptor.contacto}}<p><span class="et">Contacto</span> {{dte.receptor.contacto}}{{#if dte.receptor.correo}} · {{dte.receptor.correo}}{{/if}}</p>{{/if}}{{/if}}
+            {{else}}
+            <p><span class="et">{{etiquetas.receptor}}</span> {{dte.receptor.razonSocial}}</p>
+            <p><span class="et">{{etiquetas.rut}}</span> {{dte.receptor.rutConPuntos}}</p>
+            {{#if config.receptor.mostrarGiro}}<p><span class="et">Giro</span> {{dte.receptor.giro}}</p>{{/if}}
+            <p><span class="et">Dirección</span> {{dte.receptor.direccion}}{{#if dte.receptor.comuna}}, {{dte.receptor.comuna}}{{/if}}{{#if dte.receptor.ciudad}} - {{dte.receptor.ciudad}}{{/if}}</p>
+            {{#if config.receptor.mostrarContacto}}<p><span class="et">Contacto</span> {{dte.receptor.contacto}}{{#if dte.receptor.correo}} · {{dte.receptor.correo}}{{/if}}</p>{{/if}}
+            {{/if}}
+          </div>
+          <div class="receptor-col fechas">
+            <p><span class="et">Fecha emisión</span> {{dte.fechaEmisionLarga}}</p>
+            <p><span class="et">{{#if dte.esGuia}}Traslado{{else}}Forma de pago{{/if}}</span> {{#if dte.esGuia}}{{dte.guia.indTraslado}}{{else}}{{dte.formaPago}}{{/if}}</p>
+            {{#if dte.esGuia}}<p><span class="et">Despacho</span> {{dte.guia.tipoDespacho}}</p>{{else}}{{#if dte.fechaVencimiento}}<p><span class="et">{{etiquetas.vencimiento}}</span> {{dte.fechaVencimiento}}</p>{{/if}}{{/if}}
+          </div>
+        </div>
+        {{/if}}
+        {{#if comercial.datos.length}}<p class="datos-comerciales">{{#each comercial.datos}}<span><span class="et">{{etiqueta}}</span> {{valor}}</span>{{/each}}</p>{{/if}}
+        {{#with dte.transporte}}<p class="datos-comerciales transporte"><span class="et">Transporte</span>{{#if patente}} <span><span class="et">Patente</span> {{patente}}</span>{{/if}}{{#if patenteCarro}} <span><span class="et">Carro</span> {{patenteCarro}}</span>{{/if}}{{#if rutTransportista}} <span><span class="et">RUT transportista</span> {{rutTransportista}}</span>{{/if}}{{#if nombreChofer}} <span><span class="et">Chofer</span> {{nombreChofer}}{{#if rutChofer}} ({{rutChofer}}){{/if}}</span>{{else}}{{#if rutChofer}} <span><span class="et">RUT chofer</span> {{rutChofer}}</span>{{/if}}{{/if}}{{#if destino}} <span><span class="et">Destino</span> {{destino}}</span>{{/if}}{{#if fechaSalida}} <span><span class="et">Salida</span> {{fechaSalida}}{{#if horaSalida}} {{horaSalida}}{{/if}}</span>{{/if}}{{#if fechaLlegada}} <span><span class="et">Llegada</span> {{fechaLlegada}}</span>{{/if}}</p>{{/with}}
+      </section>
+
+      {{#each estilo.textos.sobreDetalle}}<div class="texto-libre texto-borde-{{borde}}{{#if fondo}} texto-fondo{{/if}}">{{#if titulo}}<p class="texto-titulo">{{titulo}}</p>{{/if}}{{#if contenido}}<p class="texto-contenido">{{contenido}}</p>{{/if}}</div>{{/each}}
+
+      {{#if estilo.referencias.sobreDetalle}}{{> referencias}}{{/if}}
+
+      <table class="detalle">
+        <thead>
+          <tr>
+            {{#if config.detalle.mostrarCodigo}}<th class="col-codigo">{{config.detalle.titulos.codigo}}</th>{{/if}}
+            <th>{{config.detalle.titulos.detalle}}</th>
+            <th class="num">{{config.detalle.titulos.cantidad}}</th>
+            {{#if config.detalle.mostrarUnidad}}<th>{{config.detalle.titulos.unidad}}</th>{{/if}}
+            <th class="num">{{config.detalle.titulos.precio}}</th>
+            {{#if estilo.columnaDescuento}}<th class="num">{{config.detalle.titulos.descuento}}</th>{{/if}}
+            <th class="num">{{config.detalle.titulos.total}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{#each dte.items}}
+          <tr>
+            {{#if ../config.detalle.mostrarCodigo}}<td class="col-codigo">{{codigo}}</td>{{/if}}
+            <td>{{nombre}}{{#if ../config.detalle.mostrarDescripcion}}{{#if descripcion}}<br /><small>{{descripcion}}</small>{{/if}}{{/if}}{{#if exento}} <small class="exento">(exento)</small>{{/if}}</td>
+            <td class="num">{{cantidad}}</td>
+            {{#if ../config.detalle.mostrarUnidad}}<td>{{unidad}}</td>{{/if}}
+            <td class="num">{{precioUnitario}}{{#unless ../estilo.columnaDescuento}}{{#if descuentoTexto}}<br /><small>desc. {{descuentoTexto}}</small>{{/if}}{{/unless}}</td>
+            {{#if ../estilo.columnaDescuento}}<td class="num">{{descuentoTexto}}</td>{{/if}}
+            <td class="num">{{monto}}</td>
+          </tr>
+          {{/each}}
+          {{#if estilo.detalleHastaPie}}
+          <!-- Llena el alto libre de la hoja: las líneas de las columnas bajan hasta el pie. -->
+          <tr class="relleno" aria-hidden="true">
+            {{#if config.detalle.mostrarCodigo}}<td></td>{{/if}}
+            <td></td>
+            <td></td>
+            {{#if config.detalle.mostrarUnidad}}<td></td>{{/if}}
+            <td></td>
+            {{#if estilo.columnaDescuento}}<td></td>{{/if}}
+            <td></td>
+          </tr>
+          {{/if}}
+        </tbody>
+      </table>
+
+      {{#if estilo.referencias.bajoDetalle}}{{> referencias}}{{/if}}
+
+      <section class="bajo-detalle">
+        <div class="izquierda">
+          {{#if estilo.referencias.juntoTotales}}{{> referencias}}{{/if}}
+          {{#if config.totales.mostrarEnLetras}}<p class="en-letras">Son: {{dte.totales.totalEnLetras}}</p>{{/if}}
+          {{#each estilo.textos.juntoTotales}}<div class="texto-libre texto-borde-{{borde}}{{#if fondo}} texto-fondo{{/if}}">{{#if titulo}}<p class="texto-titulo">{{titulo}}</p>{{/if}}{{#if contenido}}<p class="texto-contenido">{{contenido}}</p>{{/if}}</div>{{/each}}
+        </div>
+        <table class="totales">
+          {{#if dte.descuentoGlobal}}<tr><th>{{dte.descuentoGlobal.glosa}}</th><td>{{dte.descuentoGlobal.valor}}</td></tr>{{/if}}
+          {{#if dte.totales.neto}}<tr><th>Neto</th><td>{{dte.totales.neto}}</td></tr>{{/if}}
+          {{#if dte.totales.exento}}<tr><th>Exento</th><td>{{dte.totales.exento}}</td></tr>{{/if}}
+          {{#if dte.totales.iva}}<tr><th>IVA {{dte.totales.tasaIva}}</th><td>{{dte.totales.iva}}</td></tr>{{/if}}
+          <tr class="total"><th>Total</th><td>{{dte.totales.total}}</td></tr>
+        </table>
+      </section>
+
+      {{#if comercial.condiciones}}<div class="texto-libre texto-borde-fino condiciones-cotizacion"><p class="texto-titulo">Condiciones</p><p class="texto-contenido">{{comercial.condiciones}}</p></div>{{/if}}
+
+      {{#each estilo.textos.pie}}<div class="texto-libre texto-borde-{{borde}}{{#if fondo}} texto-fondo{{/if}}">{{#if titulo}}<p class="texto-titulo">{{titulo}}</p>{{/if}}{{#if contenido}}<p class="texto-contenido">{{contenido}}</p>{{/if}}</div>{{/each}}
+
+      {{#if comercial}}
+      <p class="leyenda-cotizacion">{{comercial.leyenda}}</p>
+      {{else}}
+      <!-- Bloques del SII al pie de la hoja: el timbre siempre; el acuse sólo en la copia cedible. -->
+      <div class="pie-sii">
+        <!-- Las leyendas miden lo mismo que el código: la letra se calcula para ese ancho. -->
+        <section class="timbre" data-sii="obligatorio">
+          <div class="pdf417">{{{timbre.svg}}}</div>
+          <p class="leyenda-timbre">Timbre Electrónico SII</p>
+          <p class="leyenda-timbre">{{timbre.resolucion}} - Verifique documento: www.sii.cl</p>
+        </section>
+
+        {{#if cedible}}
+        <section class="acuse" data-sii="obligatorio">
+          <table class="acuse-campos">
+            <tr><th>Nombre</th><td></td><th>R.U.T.</th><td></td></tr>
+            <tr><th>Fecha</th><td></td><th>Recinto</th><td></td></tr>
+            <tr><th>Firma</th><td colspan="3"></td></tr>
+          </table>
+          <p>
+            El acuse de recibo que se declara en este acto, de acuerdo a lo dispuesto en la letra b) del
+            Art. 4°, y la letra c) del Art. 5° de la Ley 19.983, acredita que la entrega de mercaderías o
+            servicio(s) prestado(s) ha(n) sido recibido(s).
+          </p>
+          <p class="cedible">CEDIBLE{{#if dte.esGuia}} CON SU FACTURA{{/if}}</p>
+        </section>
+        {{/if}}
+      </div>
+      {{/if}}
+    </div>
+  </body>
+</html>

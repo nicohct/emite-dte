@@ -1,0 +1,32 @@
+# Datos del emisor, credenciales y material tributario: nunca al repositorio público
+privado/
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.pem
+*.key
+**/caf/
+**/CAF/
+**/*CAF*.xml
+**/archivos/
+**/muestras-sii/*.pdf
+
+# Node / pnpm
+node_modules/
+.pnpm-store/
+dist/
+.dev/
+build/
+coverage/
+*.tsbuildinfo
+*.log
+apps/api/public/
+
+# Prisma
+packages/database/generated/
+
+# Sistema
+.DS_Store
+Thumbs.db

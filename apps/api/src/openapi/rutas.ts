@@ -1,0 +1,1495 @@
+import { z } from 'zod';
+import { esquemaApiKey } from '../auth/api-keys';
+import { esquemaCambio, esquemaInicio } from '../auth/auth.controller';
+import { esquemaUsuario, esquemaUsuarioParcial } from '../auth/usuarios';
+import { esquemaPaginacion } from '../comun/paginacion';
+import {
+  esquemaCorreoCotizacion,
+  esquemaCotizacion,
+  esquemaEdicionCotizacion,
+  esquemaEstadoCotizacion,
+  esquemaFacturar,
+  esquemaFiltroCotizaciones,
+} from '../cotizaciones/cotizaciones.schemas';
+import {
+  esquemaCorreoOrdenCompra,
+  esquemaEdicionOrdenCompra,
+  esquemaEstadoOrdenCompra,
+  esquemaFiltroOrdenesCompra,
+  esquemaOrdenCompra,
+  esquemaRecepcion,
+  esquemaVincularRecibido,
+} from '../ordenes-compra/ordenes-compra.schemas';
+import { esquemaEdicionGasto, esquemaFiltroGastos, esquemaGasto } from '../gastos/gastos.schemas';
+import {
+  esquemaAgregarOrden,
+  esquemaEdicionImportacion,
+  esquemaFiltroImportaciones,
+  esquemaGastoImportacion,
+  esquemaImportacion as esquemaCarpetaImportacion,
+  esquemaPesos,
+} from '../importaciones/importaciones.schemas';
+import {
+  esquemaFiltroInventario,
+  esquemaMovimiento,
+  esquemaPreciosCompra,
+} from '../inventario/inventario.schemas';
+import { esquemaPlantillaConfig } from '../documentos/plantilla-config';
+import {
+  esquemaAsignacion,
+  esquemaCrearPlantilla,
+  esquemaEditarPlantilla,
+  esquemaEstimacion,
+} from '../documentos/plantillas.module';
+import {
+  esquemaCorreo,
+  esquemaDescarte,
+  esquemaDte,
+  esquemaEdicion,
+  esquemaFiltroDtes,
+} from '../dtes/dtes.schemas';
+import {
+  esquemaCaf,
+  esquemaCertificado,
+  esquemaEmisor,
+  esquemaEmisorParcial,
+  esquemaUnidadSii,
+} from '../emisores/emisores.schemas';
+import {
+  esquemaEmpresa,
+  esquemaEmpresaParcial,
+  esquemaFiltroEmpresas,
+  esquemaImportacion,
+} from '../empresas/empresas.schemas';
+import { esquemaAnulacion, esquemaContinuidadQuery } from '../folios/folios.schemas';
+import {
+  esquemaActivarVarios,
+  esquemaFiltroProductos,
+  esquemaFusion,
+  esquemaProducto,
+  esquemaProductoParcial,
+} from '../productos/productos.schemas';
+import { esquemaImportacionDte } from '../importacion/importacion.schemas';
+import { esquemaPrimerAdministrador } from '../puesta-en-marcha/puesta-en-marcha.module';
+import { esquemaConsultaReporte } from '../reportes/reportes.schemas';
+import { esquemaFiltroSinXml, esquemaImportacionSinXml } from '../sin-xml/sin-xml.module';
+import {
+  esquemaFiltroRecibidos,
+  esquemaRegistroRecibido,
+  esquemaTramiteSii,
+} from '../recepcion/recepcion.service';
+import {
+  esquemaCargaRcv,
+  esquemaConfigIva,
+  esquemaExportarRcv,
+  esquemaF29,
+  esquemaFiltroRcvDocumentos,
+} from '../registro/registro.schemas';
+import {
+  esquemaConsultaEmisorSii,
+  esquemaConsultaFoliosSii,
+  esquemaTareaAnulacion,
+  esquemaTareaCasillas,
+  esquemaTareaRegistro,
+  esquemaTareaRespaldo,
+  esquemaTareaTimbraje,
+  esquemaAutocompletar,
+} from '../sii/sii.schemas';
+import { esquemaCrearWebhook, esquemaEditarWebhook } from '../webhooks/webhooks.module';
+import {
+  esquemaClaveIa,
+  esquemaConsultaConsumoIa,
+  esquemaFiltroUsosIa,
+  esquemaLimitesIa,
+} from '../ia/ia.schemas';
+import * as R from './respuestas';
+
+export type Etiqueta =
+  | 'Autenticación'
+  | 'Usuarios'
+  | 'API keys'
+  | 'Emisores'
+  | 'Folios'
+  | 'Clientes y proveedores'
+  | 'Productos'
+  | 'Documentos'
+  | 'Cotizaciones'
+  | 'Órdenes de compra'
+  | 'Inventario'
+  | 'Importaciones'
+  | 'Representación impresa'
+  | 'Envíos al SII'
+  | 'Webhooks'
+  | 'Portal del SII'
+  | 'Recibidos'
+  | 'Registro de compras y ventas'
+  | 'Reportes'
+  | 'Puesta en marcha'
+  | 'Inteligencia artificial'
+  | 'Operación';
+
+export interface DefRuta {
+  etiqueta: Etiqueta;
+  resumen: string;
+  descripcion?: string;
+  query?: z.AnyZodObject;
+  cuerpo?: z.ZodTypeAny;
+  /** JSON, un archivo (`pdf`, `xml`, `html`, `csv`) o `vacia` (204). */
+  respuesta: z.ZodTypeAny | 'pdf' | 'xml' | 'html' | 'csv' | 'vacia';
+  /** Exige `Idempotency-Key`. */
+  idempotente?: boolean;
+  /** Errores propios de la ruta, además de los comunes (400, 401, 403, 404). */
+  errores?: Record<number, string>;
+}
+
+const conEmisor = (o: z.AnyZodObject) =>
+  o.extend({
+    emisorId: z
+      .string()
+      .uuid()
+      .optional()
+      .openapi({ description: 'Obligatorio con sesión; con API key se toma el de la clave' }),
+  });
+const emisorEnQuery = z.object({
+  emisorId: z.string().uuid().optional().openapi({
+    description: 'Obligatorio con sesión; con API key se toma el de la clave',
+  }),
+});
+const copia = z.object({
+  copia: z.enum(['cedible', 'ambas']).optional().openapi({
+    description:
+      'cedible: copia cedible con acuse de recibo; ambas: original y copia cedible en un solo PDF',
+  }),
+});
+const documentoEnQuery = z
+  .enum(['cotizacion', 'orden_compra', '33', '34', '52', '56', '61'])
+  .optional()
+  .openapi({
+    description:
+      'Con qué documento se muestra: `cotizacion` u `orden_compra` (sin recuadro ni timbre) o un tipo de DTE. Sin él, el último documento del emisor.',
+  });
+const configEnQuery = z.object({
+  config: z
+    .string()
+    .optional()
+    .openapi({ description: 'PlantillaConfig en JSON, para probar sin guardar' }),
+  documento: documentoEnQuery,
+});
+
+/**
+ * Una entrada por ruta del inventario, con la clave «MÉTODO /ruta» de Nest. El método, la ruta,
+ * el permiso y el código de éxito salen del código; aquí va lo que no se puede deducir: textos,
+ * esquemas de entrada y de salida. Una ruta sin entrada (o una entrada sin ruta) hace fallar la
+ * prueba de `openapi.test.ts`.
+ */
+export const RUTAS: Record<string, DefRuta> = {
+  // --- Autenticación ---
+  'POST /auth/iniciar-sesion': {
+    etiqueta: 'Autenticación',
+    resumen: 'Iniciar sesión (UI)',
+    descripcion:
+      'Deja la cookie `emite_sesion` (HttpOnly, SameSite=Lax). Tras 5 contraseñas erradas la cuenta se bloquea 15 minutos; una IP con 20 fallos en 15 minutos espera (429).',
+    cuerpo: esquemaInicio,
+    respuesta: R.Sesion,
+    errores: { 429: 'DEMASIADOS_INTENTOS' },
+  },
+  'POST /auth/cerrar-sesion': {
+    etiqueta: 'Autenticación',
+    resumen: 'Cerrar sesión',
+    respuesta: 'vacia',
+  },
+  'GET /auth/yo': {
+    etiqueta: 'Autenticación',
+    resumen: 'Quién llama y qué alcances tiene',
+    respuesta: R.Yo,
+  },
+  'POST /auth/cambiar-clave': {
+    etiqueta: 'Autenticación',
+    resumen: 'Cambiar la contraseña propia',
+    descripcion: 'Mínimo 12 caracteres. Cierra las demás sesiones del usuario.',
+    cuerpo: esquemaCambio,
+    respuesta: R.Yo,
+  },
+
+  // --- Usuarios ---
+  'GET /usuarios': {
+    etiqueta: 'Usuarios',
+    resumen: 'Listar usuarios',
+    respuesta: z.array(R.Usuario),
+  },
+  'POST /usuarios': {
+    etiqueta: 'Usuarios',
+    resumen: 'Crear usuario con contraseña temporal',
+    cuerpo: esquemaUsuario,
+    respuesta: R.UsuarioCreado,
+    errores: { 409: 'USUARIO_DUPLICADO' },
+  },
+  'PATCH /usuarios/:id': {
+    etiqueta: 'Usuarios',
+    resumen: 'Editar nombre, rol o estado',
+    descripcion: 'Desactivar cierra sus sesiones. Siempre debe quedar un admin activo.',
+    cuerpo: esquemaUsuarioParcial,
+    respuesta: R.Usuario,
+  },
+  'POST /usuarios/:id/restablecer-clave': {
+    etiqueta: 'Usuarios',
+    resumen: 'Restablecer la contraseña (temporal) y desbloquear',
+    respuesta: R.ClaveTemporal,
+  },
+
+  // --- API keys ---
+  'GET /emisores/:emisorId/api-keys': {
+    etiqueta: 'API keys',
+    resumen: 'Listar las API keys de un emisor',
+    respuesta: z.array(R.ApiKey),
+  },
+  'POST /emisores/:emisorId/api-keys': {
+    etiqueta: 'API keys',
+    resumen: 'Crear una API key',
+    descripcion: 'La clave `edte_…` se muestra sólo en esta respuesta; se guarda su SHA-256.',
+    cuerpo: esquemaApiKey,
+    respuesta: R.ApiKeyCreada,
+  },
+  'POST /api-keys/:id/revocar': {
+    etiqueta: 'API keys',
+    resumen: 'Revocar (definitivo)',
+    respuesta: R.ApiKey,
+    errores: { 409: 'YA_REVOCADA' },
+  },
+
+  // --- Inteligencia artificial (ADR-029) ---
+  'GET /ia': {
+    etiqueta: 'Inteligencia artificial',
+    resumen: 'Estado de la IA: claves, límites, funciones y gasto del mes',
+    descripcion:
+      'Las claves se muestran sólo por su prefijo. Cada función dice si puede correr y, si no, por qué (sin clave, apagada, presupuesto mensual, límite diario o usos por día).',
+    respuesta: R.EstadoIa,
+  },
+  'GET /ia/consumo': {
+    etiqueta: 'Inteligencia artificial',
+    resumen: 'Consumo de un mes por día, función, modelo y emisor',
+    descripcion:
+      'Costo estimado en dólares con la tabla de precios vigente al momento de cada uso. Sin `mes`, el mes en curso.',
+    query: esquemaConsultaConsumoIa,
+    respuesta: R.ConsumoIa,
+  },
+  'GET /ia/usos': {
+    etiqueta: 'Inteligencia artificial',
+    resumen: 'Cada llamada a un modelo, de la más reciente a la más antigua',
+    query: esquemaFiltroUsosIa.merge(esquemaPaginacion),
+    respuesta: R.pagina(R.UsoIa, 'PaginaUsosIa'),
+  },
+  'PUT /ia/limites': {
+    etiqueta: 'Inteligencia artificial',
+    resumen: 'Guardar los límites de gasto',
+    descripcion:
+      'Un objeto por ámbito: `*` para toda la instalación y el nombre de cada función. Apagar (`activo: false`) detiene la función aunque haya clave. Los topes en dólares son del mes calendario y del día en Chile.',
+    cuerpo: esquemaLimitesIa,
+    respuesta: R.LimitesIa,
+  },
+  'PUT /ia/claves/:proveedor': {
+    etiqueta: 'Inteligencia artificial',
+    resumen: 'Guardar o reemplazar la clave de un proveedor',
+    descripcion:
+      'Se cifra con `MASTER_KEY` y no se vuelve a mostrar; la anterior del mismo proveedor queda revocada. Con `verificar` (por omisión), se prueba antes listando los modelos del proveedor y una clave rechazada no se guarda.',
+    cuerpo: esquemaClaveIa,
+    respuesta: R.ClaveIaGuardada,
+    errores: { 409: 'CLAVE_IA_FORMATO, CLAVE_IA_RECHAZADA' },
+  },
+  'DELETE /ia/claves/:proveedor': {
+    etiqueta: 'Inteligencia artificial',
+    resumen: 'Quitar la clave guardada',
+    descripcion: 'Si el `.env` trae una (`ANTHROPIC_API_KEY`), esa vuelve a regir.',
+    respuesta: 'vacia',
+  },
+  'POST /ia/claves/:proveedor/verificar': {
+    etiqueta: 'Inteligencia artificial',
+    resumen: 'Probar la clave vigente con el proveedor',
+    descripcion: 'Lista los modelos del proveedor; no gasta tokens.',
+    respuesta: R.VerificacionIa,
+  },
+
+  // --- Operación ---
+  'GET /salud': { etiqueta: 'Operación', resumen: 'Estado del servicio', respuesta: R.Salud },
+
+  // --- Puesta en marcha ---
+  'GET /puesta-en-marcha': {
+    etiqueta: 'Puesta en marcha',
+    resumen: 'Si la instalación todavía no tiene usuarios',
+    respuesta: R.EstadoPuestaEnMarcha,
+  },
+  'POST /puesta-en-marcha/administrador': {
+    etiqueta: 'Puesta en marcha',
+    resumen: 'Crear el primer administrador con el código del log',
+    descripcion:
+      'Sólo mientras no exista ningún usuario. `codigo` es el de un solo uso que la API escribe en su log al arrancar sin usuarios (`origen: puesta-en-marcha`); un reinicio escribe otro. La contraseña la elige la persona (mínimo 12 caracteres). Deja la cookie `emite_sesion`, como el inicio de sesión. 10 códigos errados por IP en 15 minutos esperan (429).',
+    cuerpo: esquemaPrimerAdministrador,
+    respuesta: R.Sesion,
+    errores: {
+      403: 'CODIGO_INVALIDO, ORIGEN_INVALIDO',
+      409: 'YA_CONFIGURADA',
+      429: 'DEMASIADOS_INTENTOS',
+    },
+  },
+  'GET /puesta-en-marcha/pasos': {
+    etiqueta: 'Puesta en marcha',
+    resumen: 'Qué falta configurar en cada emisor',
+    descripcion:
+      'Certificado activo, tipos con CAF activo del ambiente del emisor y si la plantilla del PDF se guardó alguna vez. Lo usa el asistente de la web.',
+    respuesta: R.PasosPuestaEnMarcha,
+  },
+
+  // --- Emisores ---
+  'GET /emisores': {
+    etiqueta: 'Emisores',
+    resumen: 'Listar emisores',
+    descripcion: 'Con una API key, sólo el de la clave.',
+    respuesta: z.array(R.Emisor),
+  },
+  'GET /emisores/unidad-sii': {
+    etiqueta: 'Emisores',
+    resumen: 'Unidad del SII de una comuna',
+    descripcion:
+      'Sugerencia para el recuadro rojo («S.I.I. - <unidad>») según la tabla de oficinas del SII; `unidad` es null si la comuna no está. Depende del domicilio: confírmela en sii.cl. Cada documento guarda la unidad vigente al emitirlo.',
+    query: esquemaUnidadSii,
+    respuesta: R.UnidadSii,
+  },
+  'GET /emisores/:id': { etiqueta: 'Emisores', resumen: 'Obtener un emisor', respuesta: R.Emisor },
+  'POST /emisores': {
+    etiqueta: 'Emisores',
+    resumen: 'Crear emisor',
+    cuerpo: esquemaEmisor,
+    respuesta: R.Emisor,
+  },
+  'PATCH /emisores/:id': {
+    etiqueta: 'Emisores',
+    resumen: 'Editar emisor',
+    descripcion:
+      'Datos que se escriben en los documentos nuevos (los emitidos no cambian). Lo omitido no cambia; `null` borra un dato opcional. El RUT no se edita. Queda en la auditoría.',
+    cuerpo: esquemaEmisorParcial,
+    respuesta: R.Emisor,
+  },
+  'POST /emisores/:id/certificados': {
+    etiqueta: 'Emisores',
+    resumen: 'Cargar certificado digital (PFX en base64)',
+    descripcion: 'Se guarda cifrado con MASTER_KEY y pasa a ser el activo.',
+    cuerpo: esquemaCertificado,
+    respuesta: R.Certificado,
+  },
+  'GET /emisores/:id/certificados': {
+    etiqueta: 'Emisores',
+    resumen: 'Certificados del emisor',
+    respuesta: z.array(R.Certificado),
+  },
+  'GET /plantillas/bases': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Configuración de fábrica de las bases (clásica, compacta, destacada)',
+    respuesta: z.record(R.PlantillaConfig),
+  },
+  'GET /emisores/:emisorId/plantillas': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Plantillas del emisor, la predeterminada y la de cada tipo de documento',
+    descripcion:
+      'Un emisor sin plantillas recibe «Mi plantilla» (clásica) en la primera consulta. `capacidad` dice cuántas líneas de detalle caben en una hoja: el SII exige que el documento quepa en una.',
+    respuesta: R.PlantillasEmisor,
+  },
+  'POST /emisores/:emisorId/plantillas': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Crear una plantilla desde una base, una copia o una configuración',
+    descripcion:
+      'Mide la capacidad con Gotenberg (unos segundos). La primera plantilla de un emisor queda como predeterminada.',
+    cuerpo: esquemaCrearPlantilla,
+    respuesta: R.Plantilla,
+    errores: { 409: 'NOMBRE_REPETIDO' },
+  },
+  'POST /emisores/:emisorId/plantillas/estimacion': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Cuántas líneas ocupa un documento y cuántas caben en la plantilla de su tipo',
+    descripcion:
+      'La misma cuenta que rechaza la emisión con `NO_CABE_EN_HOJA`, para mostrarla mientras se escribe. No guarda nada.',
+    cuerpo: esquemaEstimacion,
+    respuesta: R.Estimacion,
+  },
+  'PUT /emisores/:emisorId/plantillas/asignacion': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Elegir la plantilla predeterminada y la de cada tipo de documento',
+    cuerpo: esquemaAsignacion,
+    respuesta: R.PlantillasEmisor,
+    errores: { 400: 'PLANTILLA_INVALIDA' },
+  },
+  'GET /plantillas/:id': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Una plantilla',
+    respuesta: R.Plantilla,
+  },
+  'PATCH /plantillas/:id': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Renombrar o cambiar la configuración',
+    descripcion:
+      'Con `config` vuelve a medir la capacidad. Los PDF ya generados se rehacen con la plantilla nueva al abrirlos.',
+    cuerpo: esquemaEditarPlantilla,
+    respuesta: R.Plantilla,
+    errores: { 409: 'NOMBRE_REPETIDO' },
+  },
+  'DELETE /plantillas/:id': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Eliminar una plantilla',
+    descripcion: 'No la predeterminada. Los tipos que la usaban pasan a la predeterminada.',
+    respuesta: 'vacia',
+    errores: { 409: 'PLANTILLA_PREDETERMINADA' },
+  },
+  'POST /plantillas/:id/medir': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Volver a medir cuántas líneas caben',
+    respuesta: R.Plantilla,
+    errores: { 400: 'SIN_GOTENBERG' },
+  },
+  'GET /emisores/:emisorId/plantilla': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Configuración de la plantilla predeterminada del PDF',
+    respuesta: R.PlantillaConfig,
+  },
+  'PATCH /emisores/:emisorId/plantilla': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Guardar la configuración de la plantilla',
+    cuerpo: esquemaPlantillaConfig,
+    respuesta: R.PlantillaConfig,
+  },
+  'GET /emisores/:emisorId/plantilla/vista-previa': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Vista previa HTML de la plantilla',
+    query: configEnQuery,
+    respuesta: 'html',
+  },
+  'POST /emisores/:emisorId/plantilla/vista-previa': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Vista previa HTML con la configuración en el cuerpo',
+    query: z.object({ documento: documentoEnQuery }),
+    cuerpo: esquemaPlantillaConfig,
+    respuesta: 'html',
+  },
+  'GET /emisores/:emisorId/plantilla/vista-previa.pdf': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Vista previa en PDF',
+    query: configEnQuery,
+    respuesta: 'pdf',
+  },
+  'POST /emisores/:emisorId/plantilla/vista-previa.pdf': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Vista previa en PDF con la configuración en el cuerpo',
+    query: z.object({ documento: documentoEnQuery }),
+    cuerpo: esquemaPlantillaConfig,
+    respuesta: 'pdf',
+  },
+
+  // --- Folios ---
+  'POST /emisores/:emisorId/caf': {
+    etiqueta: 'Folios',
+    resumen: 'Cargar un CAF',
+    descripcion:
+      'Se valida contra el emisor y su ambiente y se guarda cifrado. `folioInicial` salta folios ya usados en otro sistema.',
+    cuerpo: esquemaCaf,
+    respuesta: R.Caf,
+    errores: { 409: 'CAF_DUPLICADO' },
+  },
+  'GET /emisores/:emisorId/folios': {
+    etiqueta: 'Folios',
+    resumen: 'Folios disponibles por tipo y CAF',
+    respuesta: z.array(R.ResumenFolios),
+  },
+  'GET /emisores/:emisorId/folios/continuidad': {
+    etiqueta: 'Folios',
+    resumen: 'Folios faltantes por tipo',
+    descripcion:
+      'Cuenta los documentos con y sin XML; cada hueco trae el documento anterior y el siguiente (su fecha ubica el mes) y si está anulado en el SII. `asignado_sin_documento`: la emisión tomó el folio pero el documento no existe.',
+    query: esquemaContinuidadQuery,
+    respuesta: z.array(R.ContinuidadFolios),
+  },
+  'POST /emisores/:emisorId/folios/anulados': {
+    etiqueta: 'Folios',
+    resumen: 'Registrar folios anulados en el SII',
+    descripcion:
+      'Registro local de lo anulado en sii.cl; no anula nada en el SII. La emisión salta esos folios. Sólo admin.',
+    cuerpo: esquemaAnulacion,
+    respuesta: R.AnulacionRegistrada,
+    errores: { 409: 'FOLIO_USADO, FOLIO_YA_ANULADO' },
+  },
+  'DELETE /emisores/:emisorId/folios/anulados/:loteId': {
+    etiqueta: 'Folios',
+    resumen: 'Quitar un registro de anulación',
+    descripcion: 'Para corregir un rango mal registrado. No toca el SII. Sólo admin.',
+    respuesta: 'vacia',
+  },
+
+  // --- Clientes y proveedores ---
+  'GET /empresas': {
+    etiqueta: 'Clientes y proveedores',
+    resumen: 'Listar y buscar',
+    query: conEmisor(esquemaFiltroEmpresas.merge(esquemaPaginacion)),
+    respuesta: R.pagina(R.Empresa, 'PaginaEmpresas'),
+  },
+  'GET /empresas/por-rut/:rut': {
+    etiqueta: 'Clientes y proveedores',
+    resumen: 'Buscar por RUT',
+    query: emisorEnQuery,
+    respuesta: R.Empresa,
+  },
+  'POST /empresas/importar': {
+    etiqueta: 'Clientes y proveedores',
+    resumen: 'Importar CSV',
+    descripcion:
+      'CSV en base64 (UTF-8 o Windows-1252; separador `;`, `,` o tabulación). `simular: true` valida y cuenta sin escribir. Columnas en docs/05.',
+    cuerpo: conEmisor(esquemaImportacion),
+    respuesta: R.ResultadoImportacion,
+  },
+  'GET /empresas/:id': {
+    etiqueta: 'Clientes y proveedores',
+    resumen: 'Detalle',
+    respuesta: R.Empresa,
+  },
+  'POST /empresas': {
+    etiqueta: 'Clientes y proveedores',
+    resumen: 'Crear',
+    cuerpo: conEmisor(esquemaEmpresa),
+    respuesta: R.Empresa,
+    errores: { 409: 'EMPRESA_DUPLICADA' },
+  },
+  'PATCH /empresas/:id': {
+    etiqueta: 'Clientes y proveedores',
+    resumen: 'Editar',
+    descripcion:
+      'Sólo cambia lo que viene. `direcciones` y `contactos`, si vienen, reemplazan la lista: con `id` se actualizan, sin `id` se crean y los ausentes se eliminan.',
+    cuerpo: esquemaEmpresaParcial,
+    respuesta: R.Empresa,
+  },
+
+  // --- Productos ---
+  'GET /productos': {
+    etiqueta: 'Productos',
+    resumen: 'Listar y buscar',
+    query: conEmisor(esquemaFiltroProductos.merge(esquemaPaginacion)),
+    respuesta: R.pagina(R.Producto, 'PaginaProductos'),
+  },
+  'GET /productos/exportar': {
+    etiqueta: 'Productos',
+    resumen: 'Exportar el catálogo a CSV con el uso de cada producto',
+    descripcion:
+      'Todos los productos (activos e inactivos) con documentos, cantidad, última vez y clientes, y las columnas vacías `fusionar_en` y `codigo_nuevo` para depurarlo en una planilla y volver a importarlo.',
+    query: emisorEnQuery,
+    respuesta: 'csv',
+  },
+  'GET /productos/duplicados': {
+    etiqueta: 'Productos',
+    resumen: 'Posibles duplicados',
+    descripcion:
+      'Grupos de productos activos con el mismo nombre o el mismo código una vez normalizados (mayúsculas, sin tildes ni signos), con el más usado primero.',
+    query: emisorEnQuery,
+    respuesta: z.array(R.GrupoDuplicados),
+  },
+  'GET /productos/por-codigo/:codigo': {
+    etiqueta: 'Productos',
+    resumen: 'Buscar por código',
+    descripcion:
+      'También por un código o nombre antiguo (alias). Un producto fusionado responde con el que lo absorbió.',
+    query: emisorEnQuery,
+    respuesta: R.Producto,
+  },
+  'POST /productos/importar': {
+    etiqueta: 'Productos',
+    resumen: 'Importar CSV',
+    descripcion:
+      '`precio_neto` o `precio_bruto` (con IVA). `codigo_nuevo` recodifica (el código viejo queda como alias) y `fusionar_en` absorbe la fila en el producto con ese código, al final del archivo. Columnas en docs/05.',
+    cuerpo: conEmisor(esquemaImportacion),
+    respuesta: R.ResultadoImportacion,
+  },
+  'POST /productos/fusionar': {
+    etiqueta: 'Productos',
+    resumen: 'Fusionar productos en uno',
+    descripcion:
+      'Las líneas de los documentos pasan a apuntar al destino; los absorbidos quedan inactivos con `fusionadoEnId` y su código y nombre quedan como alias del destino. Los precios históricos se conservan. Un origen que lleva inventario (`controlaStock` o `movimientosInventario` del detalle mayor que cero) se rechaza con `PRODUCTO_CON_INVENTARIO`.',
+    cuerpo: conEmisor(esquemaFusion),
+    respuesta: R.ResultadoFusion,
+    errores: { 409: 'PRODUCTO_YA_FUSIONADO, PRODUCTO_CON_INVENTARIO' },
+  },
+  'POST /productos/activar-varios': {
+    etiqueta: 'Productos',
+    resumen: 'Activar o desactivar varios',
+    descripcion: 'Un producto absorbido por una fusión no se reactiva.',
+    cuerpo: conEmisor(esquemaActivarVarios),
+    respuesta: z.object({ cambiados: z.number().int() }).openapi('Cambiados'),
+  },
+  'GET /productos/:id': {
+    etiqueta: 'Productos',
+    resumen: 'Detalle con historial de precios',
+    descripcion:
+      'Trae además `movimientosInventario`, para saber antes de fusionar si el producto lleva inventario.',
+    respuesta: R.ProductoDetalle,
+  },
+  'POST /productos': {
+    etiqueta: 'Productos',
+    resumen: 'Crear',
+    cuerpo: conEmisor(esquemaProducto),
+    respuesta: R.Producto,
+    errores: { 409: 'PRODUCTO_DUPLICADO' },
+  },
+  'PATCH /productos/:id': {
+    etiqueta: 'Productos',
+    resumen: 'Editar',
+    descripcion:
+      'Un precio nuevo queda en el historial. `categoria: null` quita la categoría. `origen: "manual"` (el único valor admitido) adopta como catálogo vigente un producto que vino del historial o de un CSV.',
+    cuerpo: esquemaProductoParcial,
+    respuesta: R.Producto,
+  },
+
+  // --- Documentos ---
+  'GET /dtes': {
+    etiqueta: 'Documentos',
+    resumen: 'Listar con filtros',
+    descripcion:
+      'Por omisión, fecha de emisión más reciente primero (`orden` y `direccion` cambian la columna). `estado` acepta varios separados por coma; sin él no aparecen los borradores descartados. `q`: RUT o parte de la razón social; `producto`: código o nombre en las líneas; `periodo`: mes AAAA-MM; `correo=si|no`; `ref_tipo` y `ref_folio`: referencias.',
+    query: esquemaFiltroDtes.merge(esquemaPaginacion),
+    respuesta: R.pagina(R.DteListado, 'PaginaDtes'),
+  },
+  'GET /dtes/resumen': {
+    etiqueta: 'Documentos',
+    resumen: 'Totales de lo filtrado',
+    descripcion:
+      'Los mismos parámetros que el listado. Las notas de crédito restan y las de débito suman.',
+    query: esquemaFiltroDtes,
+    respuesta: R.ResumenDtes,
+  },
+  'GET /dtes/exportar': {
+    etiqueta: 'Documentos',
+    resumen: 'CSV de lo filtrado',
+    descripcion: 'Los mismos parámetros y el mismo orden que el listado; hasta 20.000 filas.',
+    query: esquemaFiltroDtes,
+    respuesta: 'csv',
+  },
+  'POST /dtes': {
+    etiqueta: 'Documentos',
+    resumen: 'Crear un borrador, o crear y emitir',
+    descripcion: [
+      'Con `"emitir": true` asigna folio, timbra y firma en la misma llamada; el envío al SII y el PDF quedan en cola.',
+      'El receptor va por `rut` (catálogo) o completo (crea o actualiza la empresa). Las líneas con `productoCodigo` o `productoId` toman del catálogo lo que no traigan.',
+      'Exige `Idempotency-Key`: un reintento con la misma clave devuelve el mismo documento; si la emisión falló tras crear el borrador, lo retoma.',
+    ].join('\n\n'),
+    cuerpo: conEmisor(esquemaDte),
+    respuesta: R.Dte,
+    idempotente: true,
+    errores: { 409: 'SIN_FOLIOS, CAF_VENCIDO, DTE_INMUTABLE, EMISOR_SIN_RESOLUCION' },
+  },
+  // --- Cotizaciones ---
+  'GET /cotizaciones': {
+    etiqueta: 'Cotizaciones',
+    resumen: 'Listar con filtros',
+    descripcion:
+      'Sin `estado`, todas menos las anuladas. `q` busca por número, RUT o razón social del cliente.',
+    query: conEmisor(esquemaFiltroCotizaciones.merge(esquemaPaginacion)),
+    respuesta: R.pagina(R.CotizacionListado, 'PaginaCotizaciones'),
+  },
+  'POST /cotizaciones': {
+    etiqueta: 'Cotizaciones',
+    resumen: 'Crear',
+    descripcion:
+      'Las líneas y el receptor se escriben como en `POST /dtes`; los totales se calculan con las mismas reglas. Con `origen` (nombre del sistema e id externo) queda marcada como externa y una segunda llamada con el mismo origen devuelve la que ya existe. Sin `vigenteHasta`, vale `diasVigencia` días (30).',
+    cuerpo: conEmisor(esquemaCotizacion),
+    respuesta: R.Cotizacion,
+    errores: { 400: 'RECEPTOR_NO_EXISTE, PRODUCTO_NO_EXISTE, LINEA_INCOMPLETA' },
+  },
+  'GET /cotizaciones/:id': {
+    etiqueta: 'Cotizaciones',
+    resumen: 'Detalle con líneas y los DTE facturados desde ella',
+    respuesta: R.Cotizacion,
+  },
+  'PATCH /cotizaciones/:id': {
+    etiqueta: 'Cotizaciones',
+    resumen: 'Editar (borrador, enviada, aceptada o vencida)',
+    descripcion: 'Lo que viene reemplaza; `null` limpia; `items` reemplaza la lista.',
+    cuerpo: esquemaEdicionCotizacion,
+    respuesta: R.Cotizacion,
+    errores: { 409: 'COTIZACION_CERRADA' },
+  },
+  'POST /cotizaciones/:id/estado': {
+    etiqueta: 'Cotizaciones',
+    resumen: 'Cambiar el estado comercial',
+    cuerpo: esquemaEstadoCotizacion,
+    respuesta: R.Cotizacion,
+    errores: { 409: 'COTIZACION_FACTURADA' },
+  },
+  'POST /cotizaciones/:id/duplicar': {
+    etiqueta: 'Cotizaciones',
+    resumen: 'Copiar como borrador nuevo',
+    respuesta: R.Cotizacion,
+  },
+  'POST /cotizaciones/:id/facturar': {
+    etiqueta: 'Cotizaciones',
+    resumen: 'Facturar desde lo cotizado',
+    descripcion:
+      'Crea un borrador de factura (33), factura exenta (34) o guía (52) con las líneas pedidas (o lo que falte de cada una) y la referencia COT; se revisa y emite con `POST /dtes/{id}/emitir`. La cotización queda `facturada` cuando todas sus líneas se facturaron.',
+    cuerpo: esquemaFacturar,
+    respuesta: R.Dte,
+    errores: {
+      400: 'CANTIDAD_EXCEDE, NADA_QUE_FACTURAR, RECEPTOR_INCOMPLETO',
+      409: 'COTIZACION_CERRADA',
+    },
+  },
+  'POST /cotizaciones/:id/enviar-correo': {
+    etiqueta: 'Cotizaciones',
+    resumen: 'Enviar el PDF al cliente',
+    descripcion:
+      'A `para` o, si no viene, al correo del contacto de la cotización y, sin él, a los correos DTE del cliente. Un borrador pasa a `enviada`.',
+    cuerpo: esquemaCorreoCotizacion,
+    respuesta: R.Encolado,
+    errores: { 409: 'COTIZACION_ANULADA' },
+  },
+  'GET /cotizaciones/:id/html': {
+    etiqueta: 'Cotizaciones',
+    resumen: 'HTML de la cotización con la plantilla del emisor',
+    respuesta: 'html',
+  },
+  'GET /cotizaciones/:id/pdf': {
+    etiqueta: 'Cotizaciones',
+    resumen: 'PDF de la cotización (sin recuadro del SII, timbre ni acuse)',
+    respuesta: 'pdf',
+  },
+  // --- Inventario (ADR-026, etapa 2) ---
+  'GET /inventario': {
+    etiqueta: 'Inventario',
+    resumen: 'Stock y costo de los productos que llevan inventario',
+    descripcion:
+      'Costo promedio ponderado. Entra con las recepciones de las órdenes de compra y sale al emitir una factura, boleta o guía de venta; la factura que cita una guía no saca otra vez y la nota de crédito que anula devuelve.',
+    query: conEmisor(esquemaFiltroInventario),
+    respuesta: R.ListadoInventario,
+  },
+  'GET /inventario/exportar': {
+    etiqueta: 'Inventario',
+    resumen: 'CSV de lo filtrado',
+    query: conEmisor(esquemaFiltroInventario),
+    respuesta: 'csv',
+  },
+  'GET /inventario/precios-compra': {
+    etiqueta: 'Inventario',
+    resumen: 'Último precio de compra por proveedor',
+    descripcion:
+      'De las órdenes de compra no borrador ni anuladas, la más reciente de cada proveedor. Con `proveedorId`, sólo la de ese proveedor.',
+    query: conEmisor(esquemaPreciosCompra),
+    respuesta: z.array(R.PrecioCompra),
+  },
+  'GET /inventario/productos/:id': {
+    etiqueta: 'Inventario',
+    resumen: 'Kardex de un producto',
+    descripcion:
+      'Saldo, movimientos (lo más reciente primero, paginados) y últimos precios de compra.',
+    query: esquemaPaginacion,
+    respuesta: R.FichaInventario,
+  },
+  'POST /inventario/movimientos': {
+    etiqueta: 'Inventario',
+    resumen: 'Stock inicial o ajuste',
+    descripcion:
+      'El stock inicial va una vez, antes de cualquier otro movimiento, con su costo unitario. El ajuste lleva el motivo en `nota` y la diferencia (`cantidad`) o lo contado (`stockContado`); si suma, entra a `costoUnitario` o al promedio vigente; si resta, sale al promedio.',
+    cuerpo: conEmisor(esquemaMovimiento.innerType()),
+    respuesta: R.MovimientoInventario,
+    errores: {
+      400: 'NOTA_REQUERIDA, SIN_DIFERENCIA, STOCK_INICIAL_INVALIDO',
+      409: 'PRODUCTO_SIN_INVENTARIO, STOCK_INICIAL_REPETIDO',
+    },
+  },
+  // --- Importaciones y gastos sin DTE (ADR-026, etapa 3) ---
+  'GET /importaciones': {
+    etiqueta: 'Importaciones',
+    resumen: 'Listar carpetas',
+    descripcion: '`q` busca por número de carpeta, nombre o número de DIN.',
+    query: conEmisor(esquemaFiltroImportaciones),
+    respuesta: z.array(R.ImportacionListado),
+  },
+  'POST /importaciones': {
+    etiqueta: 'Importaciones',
+    resumen: 'Crear una carpeta',
+    descripcion:
+      'Con sus OC (todas en la misma moneda; la primera fija la moneda y propone su tipo de cambio) y los datos de la DIN que se tengan.',
+    cuerpo: conEmisor(esquemaCarpetaImportacion),
+    respuesta: R.Importacion,
+    errores: { 400: 'MONEDA_DISTINTA', 409: 'ORDEN_ANULADA, ORDEN_EN_OTRA_IMPORTACION' },
+  },
+  'GET /importaciones/:id': {
+    etiqueta: 'Importaciones',
+    resumen: 'Detalle con OC, gastos, DIN y costeo',
+    descripcion:
+      'El costeo es el guardado al cerrar o, en una carpeta abierta, el calculado al momento; si todavía no se puede calcular, `errorCosteo` dice por qué.',
+    respuesta: R.Importacion,
+  },
+  'PATCH /importaciones/:id': {
+    etiqueta: 'Importaciones',
+    resumen: 'Editar nombre, DIN y notas (abierta)',
+    cuerpo: esquemaEdicionImportacion,
+    respuesta: R.Importacion,
+    errores: { 409: 'IMPORTACION_CERRADA' },
+  },
+  'DELETE /importaciones/:id': {
+    etiqueta: 'Importaciones',
+    resumen: 'Borrar una carpeta abierta',
+    descripcion: 'Sus OC quedan libres; los gastos sin DTE siguen existiendo.',
+    respuesta: 'vacia',
+    errores: { 409: 'IMPORTACION_CERRADA' },
+  },
+  'POST /importaciones/:id/ordenes': {
+    etiqueta: 'Importaciones',
+    resumen: 'Agregar una OC',
+    cuerpo: esquemaAgregarOrden,
+    respuesta: R.Importacion,
+    errores: {
+      400: 'MONEDA_DISTINTA',
+      409: 'IMPORTACION_CERRADA, ORDEN_ANULADA, ORDEN_EN_OTRA_IMPORTACION',
+    },
+  },
+  'DELETE /importaciones/:id/ordenes/:ordenCompraId': {
+    etiqueta: 'Importaciones',
+    resumen: 'Quitar una OC',
+    respuesta: R.Importacion,
+    errores: { 409: 'IMPORTACION_CERRADA, GASTO_DIRECTO_EN_ORDEN' },
+  },
+  'POST /importaciones/:id/pesos': {
+    etiqueta: 'Importaciones',
+    resumen: 'Peso de las líneas',
+    descripcion: 'Para los gastos que se reparten por peso; `null` lo borra.',
+    cuerpo: esquemaPesos,
+    respuesta: R.Importacion,
+    errores: { 400: 'LINEA_NO_EXISTE', 409: 'IMPORTACION_CERRADA' },
+  },
+  'POST /importaciones/:id/gastos': {
+    etiqueta: 'Importaciones',
+    resumen: 'Agregar un gasto',
+    descripcion:
+      'De Recibidos (`recibidoId`; cuenta su neto y exento, no el IVA), sin DTE (`gastoId` o `gasto` nuevo) o de la DIN (`concepto` y `monto`, como los derechos). `metodo`: `fob` (por omisión), `peso`, `cantidad` o `directo` con `ordenCompraItemId`. Sin `monto`, lo que queda por asignar del documento; entre todas las carpetas no se pasa de él.',
+    cuerpo: esquemaGastoImportacion,
+    respuesta: R.Importacion,
+    errores: {
+      400: 'LINEA_NO_EXISTE, TIPO_CAMBIO_REQUERIDO',
+      409: 'IMPORTACION_CERRADA, MONTO_EXCEDIDO',
+    },
+  },
+  'DELETE /importaciones/:id/gastos/:gastoId': {
+    etiqueta: 'Importaciones',
+    resumen: 'Quitar un gasto',
+    respuesta: R.Importacion,
+    errores: { 409: 'IMPORTACION_CERRADA' },
+  },
+  'POST /importaciones/:id/cerrar': {
+    etiqueta: 'Importaciones',
+    resumen: 'Cerrar el costeo',
+    descripcion:
+      'Con todas las OC recibidas o cerradas y el tipo de cambio de la DIN: guarda el costo final de cada línea (FOB en pesos más su parte de los gastos) y carga al valor del stock la diferencia con lo que entró al costo provisional. Las OC de una carpeta cerrada no reciben ni deshacen recepciones.',
+    respuesta: R.Importacion,
+    errores: {
+      400: 'TIPO_CAMBIO_REQUERIDO, SIN_LINEAS, SIN_PESO, LINEA_DIRECTA, SIN_BASE',
+      409: 'IMPORTACION_CERRADA, ORDENES_PENDIENTES',
+    },
+  },
+  'POST /importaciones/:id/reabrir': {
+    etiqueta: 'Importaciones',
+    resumen: 'Reabrir el costeo',
+    descripcion: 'Revierte los ajustes de valor del inventario (el kardex conserva ambos).',
+    respuesta: R.Importacion,
+    errores: { 409: 'IMPORTACION_ABIERTA' },
+  },
+  'GET /gastos': {
+    etiqueta: 'Importaciones',
+    resumen: 'Gastos sin DTE',
+    descripcion:
+      'Facturas del extranjero, fletes o seguros pagados afuera, comprobantes sin XML. `q` busca en la descripción, el proveedor y el documento.',
+    query: conEmisor(esquemaFiltroGastos.merge(esquemaPaginacion)),
+    respuesta: R.pagina(R.Gasto, 'PaginaGastos'),
+  },
+  'POST /gastos': {
+    etiqueta: 'Importaciones',
+    resumen: 'Registrar un gasto sin DTE',
+    descripcion: 'En otra moneda lleva `tipoCambio`; `monto` queda en pesos.',
+    cuerpo: conEmisor(esquemaGasto),
+    respuesta: R.Gasto,
+    errores: { 400: 'TIPO_CAMBIO_REQUERIDO, PROVEEDOR_NO_EXISTE' },
+  },
+  'PATCH /gastos/:id': {
+    etiqueta: 'Importaciones',
+    resumen: 'Editar un gasto sin DTE',
+    cuerpo: esquemaEdicionGasto,
+    respuesta: R.Gasto,
+    errores: { 409: 'GASTO_EN_USO' },
+  },
+  'DELETE /gastos/:id': {
+    etiqueta: 'Importaciones',
+    resumen: 'Borrar un gasto sin DTE',
+    respuesta: 'vacia',
+    errores: { 409: 'GASTO_EN_USO' },
+  },
+  // --- Órdenes de compra (ADR-026) ---
+  'GET /ordenes-compra': {
+    etiqueta: 'Órdenes de compra',
+    resumen: 'Listar con filtros',
+    descripcion:
+      'Sin `estado`, todas menos las anuladas. `q` busca por número, RUT, identificación o razón social del proveedor. `totales` suma todo lo filtrado, por moneda.',
+    query: conEmisor(esquemaFiltroOrdenesCompra.merge(esquemaPaginacion)),
+    respuesta: R.PaginaOrdenesCompra,
+  },
+  'GET /ordenes-compra/exportar': {
+    etiqueta: 'Órdenes de compra',
+    resumen: 'CSV de lo filtrado',
+    query: conEmisor(esquemaFiltroOrdenesCompra),
+    respuesta: 'csv',
+  },
+  'POST /ordenes-compra': {
+    etiqueta: 'Órdenes de compra',
+    resumen: 'Crear',
+    descripcion:
+      'A un proveedor del catálogo (`proveedorId`), que queda marcado como proveedor. Las líneas pueden citar un producto del catálogo (nombre, código y unidad) o ser libres; el precio de compra va siempre en la línea. En CLP los totales siguen las reglas de la factura; en otra moneda llevan dos decimales y no hay IVA.',
+    cuerpo: conEmisor(esquemaOrdenCompra),
+    respuesta: R.OrdenCompra,
+    errores: { 400: 'PROVEEDOR_NO_EXISTE, PROVEEDOR_INACTIVO, PRODUCTO_NO_EXISTE' },
+  },
+  'GET /ordenes-compra/:id': {
+    etiqueta: 'Órdenes de compra',
+    resumen: 'Detalle con líneas, recepciones y facturas vinculadas',
+    respuesta: R.OrdenCompraDetalle,
+  },
+  'PATCH /ordenes-compra/:id': {
+    etiqueta: 'Órdenes de compra',
+    resumen: 'Editar (borrador, enviada o confirmada, sin recepciones)',
+    descripcion: 'Lo que viene reemplaza; `null` limpia; `items` reemplaza la lista.',
+    cuerpo: esquemaEdicionOrdenCompra,
+    respuesta: R.OrdenCompra,
+    errores: { 409: 'ORDEN_NO_EDITABLE' },
+  },
+  'POST /ordenes-compra/:id/estado': {
+    etiqueta: 'Órdenes de compra',
+    resumen: 'Cambiar el estado',
+    descripcion:
+      'Borrador, enviada y confirmada entre sí; cerrada desde cualquier estado abierto (aunque falte algo por llegar); anulada sólo sin recepciones. Recibida y recibida parcial las ponen las recepciones.',
+    cuerpo: esquemaEstadoOrdenCompra,
+    respuesta: R.OrdenCompra,
+    errores: { 409: 'TRANSICION_INVALIDA, ORDEN_CON_RECEPCIONES' },
+  },
+  'POST /ordenes-compra/:id/duplicar': {
+    etiqueta: 'Órdenes de compra',
+    resumen: 'Copiar como borrador nuevo',
+    respuesta: R.OrdenCompra,
+  },
+  'POST /ordenes-compra/:id/recepciones': {
+    etiqueta: 'Órdenes de compra',
+    resumen: 'Registrar mercadería recibida',
+    descripcion:
+      'Las cantidades por línea que llegaron (sin `lineas`, todo lo pendiente). La orden pasa a `recibida_parcial` o `recibida`. Lo que cita un producto con inventario entra al stock al costo neto de la línea en pesos; una orden en otra moneda usa `tipoCambio` o el de la orden.',
+    cuerpo: esquemaRecepcion,
+    respuesta: R.OrdenCompraDetalle,
+    errores: {
+      400: 'CANTIDAD_EXCEDE, NADA_QUE_RECIBIR, TIPO_CAMBIO_REQUERIDO',
+      409: 'ORDEN_NO_RECIBE, IMPORTACION_CERRADA',
+    },
+  },
+  'DELETE /ordenes-compra/:id/recepciones/:recepcionId': {
+    etiqueta: 'Órdenes de compra',
+    resumen: 'Deshacer una recepción',
+    descripcion:
+      'Para corregir un error al registrarla; no en una orden cerrada o anulada. Lo que entró al inventario se revierte (el kardex conserva ambos movimientos).',
+    respuesta: R.OrdenCompraDetalle,
+    errores: { 409: 'ORDEN_CERRADA' },
+  },
+  'POST /ordenes-compra/:id/recibidos': {
+    etiqueta: 'Órdenes de compra',
+    resumen: 'Vincular una factura del proveedor',
+    descripcion:
+      'Un documento de Recibidos del mismo RUT. Se vincula solo cuando su XML trae la referencia 801 con el número de la orden.',
+    cuerpo: esquemaVincularRecibido,
+    respuesta: R.OrdenCompraDetalle,
+    errores: { 400: 'PROVEEDOR_DISTINTO', 409: 'ORDEN_NO_VINCULA, RECIBIDO_YA_VINCULADO' },
+  },
+  'DELETE /ordenes-compra/:id/recibidos/:recibidoId': {
+    etiqueta: 'Órdenes de compra',
+    resumen: 'Desvincular una factura del proveedor',
+    respuesta: R.OrdenCompraDetalle,
+  },
+  'POST /ordenes-compra/:id/enviar-correo': {
+    etiqueta: 'Órdenes de compra',
+    resumen: 'Enviar el PDF al proveedor',
+    descripcion:
+      'A `para` o, si no viene, al correo del contacto de la orden y, sin él, a los correos de la empresa. Un borrador pasa a `enviada`.',
+    cuerpo: esquemaCorreoOrdenCompra,
+    respuesta: R.Encolado,
+    errores: { 409: 'ORDEN_ANULADA' },
+  },
+  'GET /ordenes-compra/:id/html': {
+    etiqueta: 'Órdenes de compra',
+    resumen: 'HTML de la orden con la plantilla del emisor',
+    respuesta: 'html',
+  },
+  'GET /ordenes-compra/:id/pdf': {
+    etiqueta: 'Órdenes de compra',
+    resumen: 'PDF de la orden (plantilla asignada al 801 o la predeterminada)',
+    respuesta: 'pdf',
+  },
+
+  'POST /dtes/importar': {
+    etiqueta: 'Documentos',
+    resumen: 'Importar historial emitido en otro sistema',
+    descripcion: [
+      'Un archivo por llamada, en base64: un DTE suelto, un sobre EnvioDTE o un ZIP con varios. Cada documento se verifica (RUT del emisor, firma XMLDSig y timbre con la llave del CAF) y entra con estado `importado`, sus bytes exactos (ISO-8859-1) y su SHA-256.',
+      'Un documento importado nunca se envía al SII, no consume folios, no dispara correo ni webhooks. Reimportar el mismo documento lo informa como `ya_importado` (y agrega el sobre que faltaba). `simular: true` valida y cuenta sin escribir; `crearProductos` crea productos desde las líneas.',
+      'El ambiente sale del CAF del timbre; certificación y producción no se mezclan salvo con `AMBIENTE=dev` (ADR-016).',
+    ].join('\n\n'),
+    cuerpo: conEmisor(esquemaImportacionDte),
+    respuesta: R.ResultadoImportacionDte,
+  },
+  'GET /dtes-sin-xml': {
+    etiqueta: 'Documentos',
+    resumen: 'Documentos registrados en el SII sin XML (ADR-020)',
+    descripcion:
+      'Emitidos en un sistema que no dejó los XML, con los datos del registro de ventas del SII. No tienen PDF ni timbre y nunca se envían. `q` busca por razón social, RUT o folio.',
+    query: esquemaFiltroSinXml,
+    respuesta: R.pagina(R.DteSinXml, 'PaginaDtesSinXml'),
+  },
+  'POST /dtes-sin-xml/importar': {
+    etiqueta: 'Documentos',
+    resumen: 'Importar el detalle de ventas del RCV como documentos sin XML',
+    descripcion: [
+      'Uno o más CSV de «Descargar Detalles» del Registro de Compras y Ventas (ventas), como texto. Se guardan las facturas y notas (33, 34, 56, 61); boletas y resúmenes se omiten. Las columnas se reconocen por nombre.',
+      'Un folio que ya tiene XML no se toca (si el total difiere, queda un aviso); uno ya cargado sin XML no se repite. `simular: true` lee y compara sin guardar. Un XML importado después reemplaza al registro sin XML del mismo folio, y el asignador de folios los salta.',
+    ].join('\n\n'),
+    cuerpo: esquemaImportacionSinXml,
+    respuesta: R.ResultadoImportacionSinXml,
+    errores: { 400: 'SOLO_PRODUCCION' },
+  },
+  'GET /dtes/:id': {
+    etiqueta: 'Documentos',
+    resumen: 'Detalle con ítems, referencias y envíos al SII',
+    respuesta: R.Dte,
+  },
+  'PATCH /dtes/:id': {
+    etiqueta: 'Documentos',
+    resumen: 'Editar un borrador',
+    descripcion: [
+      'Sólo en estado `borrador`. Lo que viene reemplaza y lo que no viene se conserva; `null` limpia un campo opcional (`fechaVencimiento`, `descuentoGlobalPorcentaje`, `guia`, `observaciones`). `items` y `referencias`, si vienen, reemplazan la lista completa; el receptor se resuelve como en `POST /dtes`.',
+      'Los totales se recalculan siempre en el servidor y queda el evento `editado` con los campos cambiados y el total antes y después. `Idempotency-Key` es opcional: con ella, un reintento devuelve la misma respuesta sin otra edición.',
+    ].join('\n\n'),
+    cuerpo: esquemaEdicion,
+    respuesta: R.Dte,
+    errores: { 409: 'DTE_INMUTABLE, IDEMPOTENCIA_EN_CURSO', 422: 'IDEMPOTENCY_KEY_REUTILIZADA' },
+  },
+  'POST /dtes/:id/descartar': {
+    etiqueta: 'Documentos',
+    resumen: 'Descartar un borrador',
+    descripcion:
+      'Sólo en estado `borrador`. No se borra: queda en estado `descartado` con su historial (evento `descartado` con el motivo). No se edita ni se emite, y no aparece en `GET /dtes` salvo con `estado=descartado`.',
+    cuerpo: esquemaDescarte,
+    respuesta: R.Dte,
+    errores: { 409: 'DTE_INMUTABLE' },
+  },
+  'GET /dtes/:id/eventos': {
+    etiqueta: 'Documentos',
+    resumen: 'Historial interno del documento',
+    respuesta: z.array(R.DteEvento),
+  },
+  'POST /dtes/:id/emitir': {
+    etiqueta: 'Documentos',
+    resumen: 'Emitir un borrador',
+    descripcion:
+      'Asigna folio, timbra y firma; encola el envío al SII y el PDF. Exige `Idempotency-Key`. Dos emisiones simultáneas nunca consumen dos folios: la segunda recibe 409 `DTE_INMUTABLE`.',
+    respuesta: R.Dte,
+    idempotente: true,
+    errores: { 409: 'DTE_INMUTABLE, SIN_FOLIOS, CAF_VENCIDO, EMISOR_SIN_RESOLUCION' },
+  },
+  'POST /dtes/:id/reenviar-sii': {
+    etiqueta: 'Documentos',
+    resumen: 'Volver a encolar el envío al SII',
+    descripcion: 'Para un documento emitido, enviado o rechazado (corrección o contingencia).',
+    respuesta: R.Encolado,
+    errores: { 409: 'NO_REENVIABLE, DTE_IMPORTADO' },
+  },
+  'POST /dtes/:id/enviar-correo': {
+    etiqueta: 'Documentos',
+    resumen: 'Enviar XML y PDF por correo',
+    descripcion:
+      'Al receptor o a `para`. El envío automático tras la aceptación del SII no necesita esta llamada.',
+    cuerpo: esquemaCorreo,
+    respuesta: R.Encolado,
+    errores: { 409: 'DTE_NO_EMITIDO, DTE_IMPORTADO' },
+  },
+  'GET /dtes/:id/xml': {
+    etiqueta: 'Documentos',
+    resumen: 'XML firmado (bytes ISO-8859-1)',
+    query: z.object({
+      sobre: z
+        .enum(['sii', 'cliente'])
+        .optional()
+        .openapi({ description: 'El EnvioDTE para el SII o para el cliente en vez del DTE' }),
+    }),
+    respuesta: 'xml',
+  },
+  'GET /dtes/:id/html': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Representación impresa en HTML',
+    query: copia,
+    respuesta: 'html',
+  },
+  'GET /dtes/:id/pdf': {
+    etiqueta: 'Representación impresa',
+    resumen: 'Representación impresa en PDF',
+    query: copia.extend({
+      regenerar: z.enum(['1']).optional().openapi({ description: 'Ignorar el PDF guardado' }),
+    }),
+    respuesta: 'pdf',
+  },
+  'GET /dtes/:id/pdf/:nombre': {
+    etiqueta: 'Representación impresa',
+    resumen: 'PDF con nombre de archivo',
+    descripcion:
+      'El mismo PDF; `nombre` (por ejemplo `Factura 1250 - Cliente.pdf`) es el que propone el navegador al guardarlo.',
+    query: copia.extend({
+      regenerar: z.enum(['1']).optional().openapi({ description: 'Ignorar el PDF guardado' }),
+    }),
+    respuesta: 'pdf',
+  },
+
+  // --- Envíos al SII ---
+  'GET /envios-sii': {
+    etiqueta: 'Envíos al SII',
+    resumen: 'Últimos 100 sobres enviados',
+    query: emisorEnQuery,
+    respuesta: z.array(R.EnvioListado),
+  },
+  'GET /envios-sii/pendientes': {
+    etiqueta: 'Envíos al SII',
+    resumen: 'Documentos sin estado final del SII (contingencia)',
+    descripcion:
+      'Documentos propios emitidos o enviados al SII sin respuesta final, del más antiguo al más nuevo, con su último envío y si la cola los tiene en curso.',
+    query: emisorEnQuery,
+    respuesta: z.array(R.EnvioPendiente),
+  },
+  'GET /envios-sii/:id': {
+    etiqueta: 'Envíos al SII',
+    resumen: 'Envío con las respuestas crudas del SII',
+    respuesta: R.Envio,
+  },
+  'POST /envios-sii/:id/consultar-estado': {
+    etiqueta: 'Envíos al SII',
+    resumen: 'Consultar el estado ahora',
+    respuesta: R.Encolado,
+  },
+
+  // --- Webhooks ---
+  'GET /emisores/:emisorId/webhooks': {
+    etiqueta: 'Webhooks',
+    resumen: 'Webhooks del emisor',
+    respuesta: z.array(R.Webhook),
+  },
+  'POST /emisores/:emisorId/webhooks': {
+    etiqueta: 'Webhooks',
+    resumen: 'Registrar un webhook',
+    descripcion: 'El secreto `whsec_…` para verificar la firma se muestra sólo en esta respuesta.',
+    cuerpo: esquemaCrearWebhook,
+    respuesta: R.WebhookCreado,
+  },
+  'PATCH /webhooks/:id': {
+    etiqueta: 'Webhooks',
+    resumen: 'Editar o desactivar',
+    cuerpo: esquemaEditarWebhook,
+    respuesta: R.Webhook,
+  },
+  'POST /webhooks/:id/rotar-secreto': {
+    etiqueta: 'Webhooks',
+    resumen: 'Rotar el secreto de firma',
+    descripcion: 'El anterior deja de valer de inmediato.',
+    respuesta: R.SecretoWebhook,
+  },
+  'POST /webhooks/:id/probar': {
+    etiqueta: 'Webhooks',
+    resumen: 'Enviar un evento webhook.prueba',
+    respuesta: R.WebhookEntrega,
+    errores: { 409: 'WEBHOOK_INACTIVO' },
+  },
+  'GET /webhooks/:id/entregas': {
+    etiqueta: 'Webhooks',
+    resumen: 'Últimas entregas',
+    query: z.object({
+      estado: z.enum(['pendiente', 'entregada', 'fallida']).optional(),
+      limit: z.coerce.number().int().min(1).max(200).default(50),
+    }),
+    respuesta: z.array(R.WebhookEntrega),
+  },
+  'POST /webhooks/entregas/:id/reintentar': {
+    etiqueta: 'Webhooks',
+    resumen: 'Reintentar una entrega ahora',
+    respuesta: R.WebhookEntrega,
+    errores: { 409: 'YA_ENTREGADA' },
+  },
+
+  // --- Portal del SII (ADR-017) ---
+  'POST /emisores/consultar-sii': {
+    etiqueta: 'Portal del SII',
+    resumen: 'Datos del contribuyente y resolución según el SII',
+    descripcion: [
+      'Entra al portal del SII con el certificado digital (sin clave tributaria) y devuelve razón social, giro, actividades, domicilio y la resolución del ambiente pedido (Maullin y Palena tienen números distintos), más la ficha de contribuyente autorizado con su casilla de intercambio. No guarda nada: la pantalla crea el emisor con `POST /emisores` y carga el certificado.',
+      'Espera la respuesta del SII (unos segundos). Un error del portal responde 502 con `SII_<CODIGO>` y el texto del SII tal cual: `SII_CAPTCHA`, `SII_BLOQUEO_WAAP`, `SII_LIMITE_SESIONES`, `SII_CERTIFICADO_NO_HABILITADO`, `SII_RED`…',
+    ].join('\n\n'),
+    cuerpo: esquemaConsultaEmisorSii,
+    respuesta: R.ConsultaEmisorSii,
+    errores: { 400: 'CERTIFICADO_INVALIDO', 502: 'SII_*' },
+  },
+  'GET /emisores/:emisorId/contribuyentes/:rut': {
+    etiqueta: 'Portal del SII',
+    resumen: 'Autocompletado por RUT (ADR-027)',
+    descripcion: [
+      'Datos de un contribuyente para crear su ficha sin escribirlos. Si el RUT ya está registrado devuelve esa ficha con `empresaId` y no consulta afuera. Si no, cada dato sale de la primera fuente que lo tiene: el último documento recibido de ese RUT (el emisor tal como se declaró en su XML), el último que se le emitió, la ficha pública de contribuyente autorizado del SII (razón social y casilla de intercambio, con el certificado del emisor, sólo si falta alguna de las dos) y, con `externo=true`, el agente que busca el RUT en la web (Claude con búsqueda web, sólo personas jurídicas; `enlaces` dice de qué página salió cada dato) y después SimpleAPI-RUT, si están configurados.',
+      'Un SII o un proveedor que no responde no es un error: la respuesta trae lo que haya y el motivo en `avisos`. La búsqueda web tarda de 10 a 30 segundos (SimpleAPI, hasta dos minutos) y cobra por consulta; `externoDisponible` dice si hay a quién preguntarle por ese RUT. Las respuestas remotas se recuerdan en memoria (12 horas el SII, 7 días la búsqueda web y el proveedor).',
+    ].join('\n\n'),
+    query: esquemaAutocompletar.pick({ sii: true, externo: true }),
+    respuesta: R.DatosContribuyente,
+  },
+  'POST /emisores/:emisorId/tareas-sii/respaldo': {
+    etiqueta: 'Portal del SII',
+    resumen: 'Traer desde el SII (respaldo del sistema gratuito)',
+    descripcion: [
+      'Crea una tarea que el worker ejecuta en segundo plano con el certificado activo del emisor: baja del «Respaldo de DTE» del SII los XML emitidos (al historial, por el importador: origen `SII_GRATUITO`) y recibidos (a la bandeja de recibidos) del rango, de 20 en 20, y al final consulta la casilla de intercambio de los clientes de lo descargado. El avance, en `GET /tareas-sii/{id}`.',
+      'El respaldo existe sólo en producción: una instalación de certificación responde 409 `RESPALDO_SOLO_PRODUCCION`. Una tarea a la vez por emisor (409 `TAREA_SII_EN_CURSO`). Volver a lanzarla no duplica nada.',
+    ].join('\n\n'),
+    cuerpo: esquemaTareaRespaldo,
+    respuesta: R.TareaSii,
+    errores: { 409: 'RESPALDO_SOLO_PRODUCCION, TAREA_SII_EN_CURSO' },
+  },
+  'POST /emisores/:emisorId/tareas-sii/casillas': {
+    etiqueta: 'Portal del SII',
+    resumen: 'Casillas de intercambio de los clientes según el SII',
+    descripcion:
+      'Tarea del worker: consulta en el SII la ficha de contribuyente autorizado de cada cliente (todos los activos con RUT de empresa, o `empresaIds`) y agrega su casilla de intercambio a los correos DTE con origen `sii`, sin borrar ni desactivar los que ya tiene.',
+    cuerpo: esquemaTareaCasillas,
+    respuesta: R.TareaSii,
+    errores: { 409: 'TAREA_SII_EN_CURSO' },
+  },
+  'POST /emisores/:emisorId/tareas-sii/registro': {
+    etiqueta: 'Portal del SII',
+    resumen: 'Totales oficiales del Registro de Compras y Ventas (ADR-024)',
+    descripcion:
+      'Tarea del worker: en una sesión corta con el certificado consulta, para cada mes de `desde` a `hasta` (AAAA-MM, hasta 12), los totales oficiales del RCV por tipo de documento: ventas en registro y compras en registro, pendiente, no incluir y reclamado. Los guarda en las secciones del registro (`GET /registro/{periodo}`). El detalle por documento pide captcha en sii.cl y se sube como CSV (`POST /registro/cargar`). Sólo producción (409 `RCV_SOLO_PRODUCCION`).',
+    cuerpo: esquemaTareaRegistro,
+    respuesta: R.TareaSii,
+    errores: { 409: 'RCV_SOLO_PRODUCCION, TAREA_SII_EN_CURSO' },
+  },
+  'GET /emisores/:emisorId/folios/sii': {
+    etiqueta: 'Portal del SII',
+    resumen: 'Folios de un tipo según el SII (ADR-028)',
+    descripcion: [
+      'Con el certificado del emisor, en su ambiente (Maullin o Palena): el tope de timbraje (`maxAutor`, `foliosDisp`, `bloqueado`) y los rangos timbrados que el SII lista con folios sin usar. Cada rango trae `anulables`: los tramos sin documento, sin asignar, sin anulación registrada y fuera de la parte sin usar de un CAF activo. `anuladosSemestre` cuenta lo anulado en los últimos 6 meses, que el SII descuenta del cupo. No cambia nada. Sólo admin.',
+      'Espera al SII (unos segundos). 409 `TAREA_SII_EN_CURSO` si el worker está usando el portal; un error del portal responde 502 `SII_<CODIGO>` con el texto del SII.',
+    ].join('\n\n'),
+    query: esquemaConsultaFoliosSii,
+    respuesta: R.FoliosSii,
+    errores: { 409: 'TAREA_SII_EN_CURSO', 502: 'SII_*' },
+  },
+  'POST /emisores/:emisorId/tareas-sii/timbraje': {
+    etiqueta: 'Portal del SII',
+    resumen: 'Pedir un CAF al SII o recuperarlo (ADR-028)',
+    descripcion: [
+      '`modo: solicitar` pide `cantidad` folios (o lo que el SII dé desde `minCantidad`) y carga el CAF como `POST /emisores/{id}/caf`, sin escribirlo en disco. No se reintenta sola: pedir dos veces timbra dos rangos.',
+      'Si la tarea falla con `INDETERMINADO`, `RED` o `INTERRUMPIDA`, el SII pudo haber autorizado igual: `modo: recuperar` vuelve a bajar, sin gastar cupo, el único rango autorizado por sobre todo lo conocido del tipo. Si hay más de uno, los lista en `detalle` y no carga ninguno. Sólo admin.',
+    ].join('\n\n'),
+    cuerpo: esquemaTareaTimbraje,
+    respuesta: R.TareaSii,
+    errores: { 400: 'AMBIENTE_INSTALACION, VALIDACION', 409: 'TAREA_SII_EN_CURSO' },
+  },
+  'POST /emisores/:emisorId/tareas-sii/anulacion': {
+    etiqueta: 'Portal del SII',
+    resumen: 'Anular folios en el SII (ADR-028)',
+    descripcion:
+      'Anula en el SII exactamente los folios `desde`–`hasta` y registra lo anulado como `POST /emisores/{id}/folios/anulados`, con la fecha del día. Antes de crear la tarea y otra vez antes de llamar al SII, rechaza el tramo si algún folio tiene documento, está asignado, ya está anulado o es de la parte sin usar de un CAF activo (409 `FOLIO_NO_ANULABLE`, con el detalle por motivo). Si el tramo tiene folios que no son de un CAF cargado (timbrados con otro sistema), exige `confirmaOtroSistema: true` (409 `FOLIOS_DE_OTRO_SISTEMA`): de esos folios sólo se conoce lo importado. Lo que el SII ya había recibido (`recepcionado`) no se anula y queda en `detalle`. Sólo admin.',
+    cuerpo: esquemaTareaAnulacion,
+    respuesta: R.TareaSii,
+    errores: { 409: 'FOLIO_NO_ANULABLE, FOLIOS_DE_OTRO_SISTEMA, TAREA_SII_EN_CURSO' },
+  },
+  'GET /emisores/:emisorId/tareas-sii': {
+    etiqueta: 'Portal del SII',
+    resumen: 'Últimas 20 tareas con el SII',
+    respuesta: z.array(R.TareaSii),
+  },
+  'GET /tareas-sii/:id': {
+    etiqueta: 'Portal del SII',
+    resumen: 'Estado y avance de una tarea',
+    respuesta: R.TareaSii,
+  },
+
+  // --- Recibidos (ADR-018) ---
+  'GET /recibidos': {
+    etiqueta: 'Recibidos',
+    resumen: 'Bandeja de documentos recibidos',
+    descripcion:
+      'DTE de proveedores llegados a la casilla de intercambio o traídos del SII, verificados (firma y timbre). `estado=vigentes`: pendientes con el plazo de reclamo abierto (8 días corridos desde la recepción), por vencimiento. `orden` y `direccion` cambian la columna; `periodo`: mes AAAA-MM; `monto_min`/`monto_max` sobre el total.',
+    query: esquemaFiltroRecibidos.merge(esquemaPaginacion),
+    respuesta: R.pagina(R.Recibido, 'PaginaRecibidos'),
+  },
+  'GET /recibidos/resumen': {
+    etiqueta: 'Recibidos',
+    resumen: 'Totales de lo filtrado y cuántos faltan por completar',
+    descripcion: 'Los mismos parámetros que la bandeja. Las notas de crédito restan.',
+    query: esquemaFiltroRecibidos,
+    respuesta: R.ResumenRecibidos,
+  },
+  'GET /recibidos/exportar': {
+    etiqueta: 'Recibidos',
+    resumen: 'CSV de lo filtrado',
+    descripcion: 'Los mismos parámetros y el mismo orden que la bandeja; hasta 20.000 filas.',
+    query: esquemaFiltroRecibidos,
+    respuesta: 'csv',
+  },
+  'POST /recibidos/completar-lineas': {
+    etiqueta: 'Recibidos',
+    resumen: 'Extraer líneas, referencias e impuestos de los recibidos antiguos',
+    descripcion:
+      'De a `limite` (200), desde el XML guardado; repetir hasta que `pendientes` sea 0. Los recibidos nuevos ya llegan con sus líneas.',
+    cuerpo: z.object({
+      emisorId: z.string().uuid().optional(),
+      limite: z.number().int().min(1).max(1000).default(200),
+    }),
+    respuesta: R.ResultadoCompletarLineas,
+  },
+  'GET /recibidos/:id': {
+    etiqueta: 'Recibidos',
+    resumen: 'Detalle de un documento recibido, con sus líneas, referencias e impuestos',
+    respuesta: R.RecibidoDetalle,
+  },
+  'GET /recibidos/:id/xml': {
+    etiqueta: 'Recibidos',
+    resumen: 'XML recibido, o el acuse de recibo devuelto (`?acuse=1`)',
+    query: z.object({ acuse: z.enum(['1', 'true']).optional() }),
+    respuesta: 'xml',
+  },
+  'POST /recibidos/:id/registrar': {
+    etiqueta: 'Recibidos',
+    resumen: 'Registrar aceptación o reclamo',
+    descripcion:
+      'Registra la decisión comercial (quién y cuándo) sin tocar el SII: para guías y notas, que el SII no tramita, o lo hecho a mano en sii.cl. Para facturas, `POST /recibidos/{id}/sii`. `pendiente` deshace el registro, salvo que el SII ya tenga una acción registrada (`TRAMITADO_EN_SII`).',
+    cuerpo: esquemaRegistroRecibido,
+    respuesta: R.Recibido,
+    errores: { 409: 'SIN_CAMBIO, TRAMITADO_EN_SII' },
+  },
+  'POST /recibidos/:id/sii': {
+    etiqueta: 'Recibidos',
+    resumen: 'Aceptar o reclamar ante el SII',
+    descripcion:
+      'Registra la acción en el Registro de Aceptación o Reclamo del SII (WSRECLAMO) con el certificado del emisor y deja la decisión en la bandeja. `ACD` acepta el contenido, `ERM` otorga el recibo de mercaderías o servicios, `RCD` reclama el contenido, `RFP` y `RFT` reclaman la falta parcial o total de mercaderías. **Es definitiva**: el SII no la deshace. Sólo facturas 33, 34 y 43, dentro de 8 días desde que el SII las recibió. Espera la respuesta del SII. Si el SII no la registra responde 422 con su código y texto; si no responde, 502 `SII_SIN_RESPUESTA` (no se sabe si quedó: consultar los eventos antes de reintentar). Cada intento queda en `tramitesSii` del detalle.',
+    cuerpo: esquemaTramiteSii,
+    respuesta: R.RecibidoDetalle,
+    errores: {
+      400: 'TIPO_NO_RECLAMABLE, AMBIENTE_INSTALACION',
+      422: 'SII_RECHAZA, SII_REINTENTAR',
+      502: 'SII_SIN_RESPUESTA',
+    },
+  },
+  'POST /recibidos/:id/sii/consultar': {
+    etiqueta: 'Recibidos',
+    resumen: 'Eventos de aceptación o reclamo en el SII',
+    descripcion:
+      'Trae del SII los eventos del documento (aceptación, recibo, reclamos y notas de crédito que lo referencian) y los guarda en `siiEventos`. Si el SII tiene una decisión que la bandeja no, la bandeja se pone al día.',
+    respuesta: R.RecibidoDetalle,
+    errores: {
+      400: 'TIPO_NO_RECLAMABLE',
+      422: 'SII_RECHAZA',
+      502: 'SII_SIN_RESPUESTA',
+    },
+  },
+
+  // --- Registro de Compras y Ventas e IVA (ADR-024) ---
+  'GET /registro/periodos': {
+    etiqueta: 'Registro de compras y ventas',
+    resumen: 'Meses con registro cargado o declaración anotada',
+    query: emisorEnQuery,
+    respuesta: R.RcvPeriodos,
+  },
+  'GET /registro/config': {
+    etiqueta: 'Registro de compras y ventas',
+    resumen: 'Configuración del IVA del emisor',
+    descripcion:
+      'Día de pago del F29 (12, o 20 si se declara por internet y se paga en línea), tasa de PPM opcional y remanente de crédito fiscal con que parte el sistema.',
+    query: emisorEnQuery,
+    respuesta: R.ConfigIva,
+  },
+  'PUT /registro/config': {
+    etiqueta: 'Registro de compras y ventas',
+    resumen: 'Guardar la configuración del IVA',
+    cuerpo: conEmisor(esquemaConfigIva),
+    respuesta: R.ConfigIva,
+  },
+  'POST /registro/cargar': {
+    etiqueta: 'Registro de compras y ventas',
+    resumen: 'Subir el detalle del RCV descargado de sii.cl',
+    descripcion: [
+      'Uno o más CSV de «Descargar Detalles» del Registro de Compras y Ventas, como texto. Período, operación y estado se leen del nombre que pone el SII (`RCV_VENTA_<rut>_<AAAAMM>.csv`, `RCV_COMPRA_<ESTADO>_<rut>_<AAAAMM>.csv`) o se indican a mano con un solo archivo. El RUT del nombre debe ser el del emisor.',
+      'Cada archivo reemplaza el detalle de su sección (mes, ventas o compras, estado) y rehace la cuadratura con lo propio: ventas contra `dtes` y `dtes_sin_xml` por tipo y folio; compras contra `dtes_recibidos` por RUT, tipo y folio. `simular: true` lee y cuadra sin guardar. Sólo producción (400 `SOLO_PRODUCCION` en certificación).',
+    ].join('\n\n'),
+    cuerpo: esquemaCargaRcv,
+    respuesta: R.ResultadoCargaRcv,
+    errores: { 400: 'SOLO_PRODUCCION' },
+  },
+  'GET /registro/:periodo': {
+    etiqueta: 'Registro de compras y ventas',
+    resumen: 'El RCV de un mes: secciones, totales oficiales, propios y cuadratura',
+    descripcion:
+      '`periodo` AAAA-MM. Por sección (ventas en registro; compras en registro, pendiente, no incluir y reclamado): totales oficiales traídos con el certificado, totales del detalle cargado y conteo de la cuadratura. `propios`: lo emitido (con y sin XML) y lo recibido ese mes. `soloPropio`: lo nuestro que el SII no lista (sólo cuando hay detalle cargado).',
+    query: emisorEnQuery,
+    respuesta: R.RcvPeriodo,
+  },
+  'GET /registro/:periodo/documentos': {
+    etiqueta: 'Registro de compras y ventas',
+    resumen: 'Detalle del RCV documento a documento, con su cuadratura',
+    query: esquemaFiltroRcvDocumentos.omit({ periodo: true }),
+    respuesta: R.pagina(R.RcvDocumento, 'PaginaRcvDocumentos'),
+  },
+  'GET /registro/:periodo/iva': {
+    etiqueta: 'Registro de compras y ventas',
+    resumen: 'IVA del F29 estimado para el mes',
+    descripcion: [
+      'Débito fiscal (ventas en el registro: 33, 39, 56 suman; 61 resta) menos crédito fiscal (compras en registro: IVA recuperable y de activo fijo; sin el no recuperable; el de uso común aparte) menos el remanente del mes anterior (lo declarado, o el remanente inicial configurado, o lo estimado el mes anterior). PPM opcional sobre los ingresos brutos. Fecha de pago el día configurado del mes siguiente.',
+      'Es una estimación hasta que coincide con la propuesta de F29 del SII: `avisos` dice qué faltó o qué se supuso. `porDecidir`: compras pendientes de acuse y recibidos sin decidir en la bandeja.',
+    ].join('\n\n'),
+    query: emisorEnQuery,
+    respuesta: R.CalculoIva,
+  },
+  'GET /registro/:periodo/exportar': {
+    etiqueta: 'Registro de compras y ventas',
+    resumen: 'Detalle del mes para el contador, en CSV o Excel',
+    descripcion:
+      '`formato=xlsx`: una hoja por sección más una hoja «IVA» con el cálculo. `operacion` limita a ventas o compras. 404 si no hay detalle cargado.',
+    query: esquemaExportarRcv,
+    respuesta: 'csv',
+  },
+  'PUT /registro/:periodo/f29': {
+    etiqueta: 'Registro de compras y ventas',
+    resumen: 'Anotar la propuesta del SII y lo declarado',
+    descripcion:
+      'Para comparar la estimación con la propuesta de F29 y encadenar el remanente real: `declarado.remanenteSiguiente` del mes anterior es el remanente con que parte el cálculo del siguiente. Lo que no viene se conserva; `null` lo borra.',
+    cuerpo: esquemaF29,
+    respuesta: R.F29Periodo,
+  },
+
+  // --- Historial e inteligencia de negocios (ADR-022, fase 6) ---
+  'GET /reportes/panel': {
+    etiqueta: 'Reportes',
+    resumen: 'Panel de ventas del año',
+    descripcion:
+      'Ventas por mes con el mismo mes del año anterior, totales del año frente al mismo tramo del anterior (en el año en curso, de enero a hoy), clientes y productos que más venden, documentos propios por estado, pendientes en el SII y recibidos con plazo de reclamo vigente. Cuentan las facturas, boletas, notas y documentos de exportación de producción que valen (no borradores, descartados, rechazados ni anulados); las notas de crédito restan. Lo emitido sin XML cuenta por cliente, no por producto. Sin `anio`, el año en curso.',
+    query: esquemaConsultaReporte,
+    respuesta: R.PanelVentas,
+  },
+  'GET /reportes/clientes/:id': {
+    etiqueta: 'Reportes',
+    resumen: 'Ficha de un cliente',
+    descripcion:
+      'Sus ventas por año y por mes (el año pedido junto al anterior), productos que compra, últimos documentos y facturas a crédito que vencen desde hoy. Incluye lo emitido a su RUT sin receptor enlazado y lo emitido sin XML. El sistema aún no registra pagos: «por vencer» no dice si están pagadas.',
+    query: esquemaConsultaReporte.pick({ anio: true }),
+    respuesta: R.FichaCliente,
+  },
+  'GET /reportes/productos/:id': {
+    etiqueta: 'Reportes',
+    resumen: 'Ficha de un producto',
+    descripcion:
+      'Ventas por año y por mes (cantidad, neto y precio promedio, con el año anterior al lado), clientes que lo compran e historial de precios del catálogo. El neto es el de las líneas, sin el descuento global del documento.',
+    query: esquemaConsultaReporte.pick({ anio: true }),
+    respuesta: R.FichaProducto,
+  },
+};

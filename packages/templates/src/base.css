@@ -1,0 +1,564 @@
+/*
+ * Plantilla del PDF. Los valores vienen de la configuración como variables CSS (--primario,
+ * --base, …) y clases en <body> (base-*, receptor-*, …). El tamaño del papel y los márgenes los
+ * pone Gotenberg; --alto-util es el alto imprimible, para dejar el timbre al pie de la hoja.
+ * Todas las líneas delimitadoras usan --linea; un borde «grueso» usa el color principal.
+ */
+* {
+  box-sizing: border-box;
+}
+body {
+  font-family: var(--fuente);
+  font-size: var(--base);
+  color: var(--texto);
+  margin: 0;
+  line-height: 1.3;
+}
+p {
+  margin: 0;
+}
+small {
+  font-size: 0.85em;
+  color: #444;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+/* Una hoja: el contenido arriba y los bloques del SII al pie. Si el contenido no cabe, pasa a una
+   segunda hoja, y así se mide la capacidad de la plantilla. */
+/* En pantalla (vista previa) los márgenes del papel; al imprimir los pone Gotenberg. */
+@media screen {
+  body {
+    padding: var(--margen);
+  }
+}
+.hoja {
+  min-height: var(--alto-util);
+  display: flex;
+  flex-direction: column;
+}
+.pie-sii {
+  margin-top: auto;
+  /* Zona en blanco del timbre: 0,25 in (6,35 mm) a cada lado (instructivo técnico del SII). */
+  padding-top: 6.5mm;
+  break-inside: avoid;
+}
+
+/* --- Encabezado --- */
+.encabezado {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8mm;
+  margin-bottom: 5mm;
+}
+.emisor {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+.logo-izquierda .emisor {
+  flex-direction: row;
+  align-items: center;
+}
+.logo-centro .emisor {
+  align-items: center;
+  text-align: center;
+}
+.logo {
+  display: block;
+  max-height: var(--logo-alto);
+  max-width: var(--logo-ancho);
+  margin: 0 0 var(--logo-mb) 0;
+  object-fit: contain;
+}
+.logo-izquierda .logo {
+  margin: 0 var(--logo-mr) 0 0;
+}
+.emisor h1 {
+  font-size: var(--nombre);
+  margin: 0 0 1mm;
+  color: var(--primario);
+}
+.giro {
+  font-weight: bold;
+  font-size: var(--giro);
+}
+.emisor .dato {
+  font-size: var(--datos);
+}
+
+/* Recuadro rojo del SII: contenido y color no se personalizan. */
+.recuadro-sii {
+  border: 2px solid #d40000;
+  color: #d40000;
+  background: #fff;
+  text-align: center;
+  padding: 3mm 4mm;
+  min-width: 72mm;
+  font-weight: bold;
+  border-radius: 2mm;
+}
+.recuadro-rectas .recuadro-sii {
+  border-radius: 0;
+}
+.recuadro-sii .rut {
+  font-size: 12pt;
+}
+.recuadro-sii .titulo {
+  font-size: 11pt;
+  margin: 1.5mm 0;
+}
+.recuadro-sii .folio {
+  font-size: 12pt;
+}
+.recuadro-sii .oficina {
+  font-size: 9pt;
+  margin-top: 1.5mm;
+}
+
+/* --- Bloques de texto: título destacado, borde y fondo a elección --- */
+.texto-libre {
+  margin-bottom: 3mm;
+}
+.bajo-detalle .texto-libre,
+.en-letras + .texto-libre,
+.texto-libre + .texto-libre {
+  margin-top: 3mm;
+}
+.texto-borde-fino,
+.texto-borde-grueso,
+.texto-borde-redondeado,
+.texto-fondo {
+  padding: 2mm 3mm;
+}
+.texto-borde-fino {
+  border: 1px solid var(--linea);
+}
+.texto-borde-grueso {
+  border: 2px solid var(--primario);
+}
+.texto-borde-redondeado {
+  border: 1px solid var(--linea);
+  border-radius: 2mm;
+}
+.texto-fondo {
+  background: var(--suave);
+}
+.texto-titulo {
+  font-weight: bold;
+  color: var(--primario);
+  margin-bottom: 0.8mm;
+}
+.texto-contenido {
+  white-space: pre-line;
+  font-size: 0.92em;
+}
+.titulo-receptor {
+  font-weight: bold;
+  color: var(--primario);
+  margin-bottom: 1mm;
+}
+
+/* --- Receptor --- */
+.receptor-borde-fino .receptor {
+  border: 1px solid var(--linea);
+}
+.receptor-borde-grueso .receptor {
+  border: 2px solid var(--primario);
+}
+.receptor-borde-redondeado .receptor {
+  border: 1px solid var(--linea);
+  border-radius: 2mm;
+}
+/* Una tabla con bordes redondeados necesita separar los bordes para mostrarlos. */
+.receptor-borde-redondeado table.receptor {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.receptor-fondo .receptor {
+  background: var(--suave);
+}
+table.receptor th,
+table.receptor td {
+  text-align: left;
+  padding: 1mm 2mm;
+  vertical-align: top;
+}
+table.receptor th {
+  width: 1%;
+  white-space: nowrap;
+  color: #555;
+  font-weight: normal;
+}
+div.receptor {
+  display: flex;
+  gap: 6mm;
+  padding: 2mm 3mm;
+}
+div.receptor .receptor-col {
+  flex: 1;
+  min-width: 0;
+}
+div.receptor .fechas {
+  flex: 0 0 auto;
+  max-width: 45%;
+}
+div.receptor p {
+  margin: 0.5mm 0;
+}
+div.receptor .et {
+  color: #555;
+  display: inline-block;
+  min-width: 22mm;
+}
+.receptor-bloque div.receptor .et {
+  min-width: 0;
+  margin-right: 1mm;
+}
+.receptor-nombre {
+  font-weight: bold;
+  font-size: 1.1em;
+}
+
+/* --- Detalle --- */
+.detalle {
+  margin-top: 5mm;
+  font-size: var(--detalle-letra);
+}
+.detalle th {
+  background: var(--enc-detalle);
+  color: var(--enc-detalle-texto);
+  text-align: left;
+  padding: 1.5mm 2mm;
+}
+.detalle td {
+  padding: 1.5mm 2mm;
+  vertical-align: top;
+}
+.detalle-bordes-horizontales .detalle td {
+  border-bottom: 1px solid var(--linea);
+}
+.detalle-bordes-todos .detalle th,
+.detalle-bordes-todos .detalle td {
+  border: 1px solid var(--linea);
+}
+/* Sólo líneas entre columnas, como los formularios impresos. */
+.detalle-bordes-verticales .detalle th + th,
+.detalle-bordes-verticales .detalle td + td {
+  border-left: 1px solid var(--linea);
+}
+/* Alto hasta el pie: la tabla toma el espacio libre de la hoja y una fila vacía lo llena, con las
+   líneas de las columnas hasta el final. Sin espacio libre la fila no mide nada: la capacidad es la
+   misma que con el alto según el contenido. */
+.detalle-alto-hasta-pie .detalle {
+  flex: 1 1 auto;
+}
+.detalle tr.relleno td {
+  padding: 0;
+  height: 100%;
+}
+.filas-alternas .detalle tbody tr.relleno td {
+  background: none;
+}
+/* Contorno de la tabla: como el del receptor. Redondeado necesita separar los bordes. */
+.detalle-contorno-fino .detalle {
+  border: 1px solid var(--linea);
+}
+.detalle-contorno-grueso .detalle {
+  border: 2px solid var(--primario);
+}
+.detalle-contorno-redondeado .detalle {
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--linea);
+  border-radius: 2mm;
+  overflow: hidden;
+}
+.detalle-contorno-redondeado .detalle th:first-child {
+  border-top-left-radius: 2mm;
+}
+.detalle-contorno-redondeado .detalle th:last-child {
+  border-top-right-radius: 2mm;
+}
+.detalle-contorno-redondeado.detalle-bordes-todos .detalle th,
+.detalle-contorno-redondeado.detalle-bordes-todos .detalle td {
+  border-width: 0 1px 1px 0;
+}
+.filas-alternas .detalle tbody tr:nth-child(even):not(.relleno) td {
+  background: var(--suave);
+}
+.detalle .num,
+.totales td {
+  text-align: right;
+  white-space: nowrap;
+}
+/* Código y cantidades en un renglón: si se parten, cada línea ocupa el doble y caben menos. */
+.col-codigo {
+  width: 1%;
+  white-space: nowrap;
+}
+.detalle td.num,
+.detalle th {
+  white-space: nowrap;
+}
+.exento {
+  color: #777;
+}
+
+/* --- Referencias: junto a los totales, a todo el ancho bajo el detalle o sobre él --- */
+.referencias-marco {
+  margin-top: 4mm;
+}
+.bajo-detalle .referencias-marco {
+  margin-top: 0;
+}
+.titulo-referencias {
+  font-weight: bold;
+  color: var(--primario);
+  margin-bottom: 1mm;
+}
+.referencias {
+  font-size: var(--ref-letra);
+}
+.referencias th {
+  background: var(--enc-ref);
+  color: var(--enc-ref-texto);
+  text-align: left;
+  padding: 1mm 2mm;
+  white-space: nowrap;
+}
+.referencias td {
+  padding: 1mm 2mm;
+  vertical-align: top;
+  white-space: nowrap;
+}
+/* La razón toma el ancho que sobra y es la única que se parte en renglones. */
+.referencias .col-razon {
+  width: 100%;
+}
+.referencias td.col-razon {
+  white-space: normal;
+}
+.ref-bordes-horizontales .referencias td {
+  border-bottom: 1px solid var(--linea);
+}
+.ref-bordes-horizontales .referencias tr:last-child td {
+  border-bottom: 0;
+}
+.ref-bordes-todos .referencias th,
+.ref-bordes-todos .referencias td {
+  border: 1px solid var(--linea);
+}
+.ref-bordes-verticales .referencias th + th,
+.ref-bordes-verticales .referencias td + td {
+  border-left: 1px solid var(--linea);
+}
+.ref-contorno-fino .referencias {
+  border: 1px solid var(--linea);
+}
+.ref-contorno-grueso .referencias {
+  border: 2px solid var(--primario);
+}
+.ref-contorno-redondeado .referencias {
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--linea);
+  border-radius: 2mm;
+  overflow: hidden;
+}
+.ref-contorno-redondeado .referencias th:first-child {
+  border-top-left-radius: 2mm;
+}
+.ref-contorno-redondeado .referencias th:last-child {
+  border-top-right-radius: 2mm;
+}
+.ref-contorno-redondeado.ref-bordes-todos .referencias th,
+.ref-contorno-redondeado.ref-bordes-todos .referencias td {
+  border-width: 0 1px 1px 0;
+}
+.ref-contorno-redondeado.ref-bordes-todos .referencias th:last-child,
+.ref-contorno-redondeado.ref-bordes-todos .referencias td:last-child {
+  border-right-width: 0;
+}
+.ref-contorno-redondeado.ref-bordes-todos .referencias tr:last-child td {
+  border-bottom-width: 0;
+}
+
+/* --- Bajo el detalle: referencias, total en letras y condiciones a la izquierda; totales --- */
+.bajo-detalle {
+  display: flex;
+  justify-content: space-between;
+  gap: 8mm;
+  margin-top: 4mm;
+}
+.bajo-detalle .izquierda {
+  flex: 1;
+  min-width: 0;
+}
+.totales {
+  width: var(--totales-ancho);
+  flex: 0 0 auto;
+  align-self: flex-start;
+}
+.totales th {
+  text-align: left;
+  font-weight: normal;
+  padding: 1mm 2mm;
+  color: #555;
+}
+.totales td {
+  padding: 1mm 2mm;
+}
+.totales .total th,
+.totales .total td {
+  font-weight: bold;
+  font-size: 1.15em;
+  color: var(--primario);
+}
+.totales-borde-linea .totales .total th,
+.totales-borde-linea .totales .total td {
+  border-top: 1px solid var(--linea);
+}
+.totales-borde-recuadro .totales {
+  border: 1px solid var(--linea);
+}
+.totales-fondo .totales {
+  background: var(--suave);
+}
+.total-destacado .totales .total th,
+.total-destacado .totales .total td {
+  background: var(--primario);
+  color: #fff;
+}
+.en-letras {
+  font-style: italic;
+}
+.referencias-marco + .en-letras {
+  margin-top: 2mm;
+}
+
+/* --- Timbre: PDF417 entre 2x5 y 4x9 cm, a 2 cm o más del borde izquierdo del papel, al pie ---
+   El código trae su ancho y alto (pdf417.ts); el recuadro reserva el alto máximo para que la
+   capacidad no dependa del documento. Las leyendas, en Arial, miden lo mismo que el código. */
+.timbre {
+  margin-left: var(--timbre-izq);
+  width: var(--timbre-ancho);
+  flex: 0 0 auto;
+  text-align: center;
+  color: #000;
+}
+.timbre .pdf417 {
+  height: var(--timbre-alto);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.timbre .pdf417 svg {
+  display: block;
+}
+.leyenda-timbre {
+  font-family: Arial, 'Liberation Sans', Helvetica, sans-serif;
+  font-size: var(--leyenda-timbre);
+  white-space: nowrap;
+  line-height: 1.25;
+}
+/* Zona en blanco bajo el código (0,25 in). */
+.pdf417 + .leyenda-timbre {
+  margin-top: 6.5mm;
+}
+
+/* --- Acuse de recibo (copia cedible): texto legal fijo; bajo el timbre o a su derecha --- */
+.acuse {
+  margin-top: 5mm;
+  padding: 3mm;
+  font-size: 8pt;
+  color: #111;
+  break-inside: avoid;
+}
+.acuse-borde-fino .acuse {
+  border: 1px solid var(--linea);
+}
+.acuse-borde-grueso .acuse {
+  border: 2px solid var(--linea);
+}
+.acuse-borde-redondeado .acuse {
+  border: 1px solid var(--linea);
+  border-radius: 2mm;
+}
+.acuse-al-lado .pie-sii {
+  display: flex;
+  align-items: flex-end;
+  /* La zona en blanco a la derecha del código. */
+  gap: 7mm;
+}
+.acuse-al-lado .acuse {
+  flex: 1;
+  margin-top: 0;
+  font-size: 7pt;
+}
+.acuse-campos th {
+  text-align: left;
+  font-weight: normal;
+  width: 16mm;
+  padding: 1.5mm 1mm;
+}
+.acuse-campos td {
+  border-bottom: 1px solid var(--linea);
+  padding: 1.5mm 1mm;
+  min-width: 20mm;
+}
+.acuse p {
+  margin-top: 2mm;
+}
+.cedible {
+  font-weight: bold;
+  text-align: right;
+  font-size: 10pt;
+}
+
+/* --- Bases: retoques que no son una opción --- */
+.base-compacta .detalle th,
+.base-compacta .detalle td {
+  padding: 0.8mm 1.5mm;
+}
+.base-compacta .encabezado {
+  margin-bottom: 3mm;
+}
+.base-compacta .detalle {
+  margin-top: 3mm;
+}
+.base-destacada .detalle th {
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  font-size: 0.9em;
+}
+.base-destacada .totales {
+  border-radius: 2mm;
+  overflow: hidden;
+}
+
+/* --- Cotización: mismo diseño, sin bloques del SII --- */
+.recuadro-cotizacion {
+  border-color: var(--primario);
+  color: var(--primario);
+}
+.leyenda-cotizacion {
+  margin-top: auto;
+  padding-top: 4mm;
+  font-size: 7.5pt;
+  color: #555;
+}
+.condiciones-cotizacion .texto-contenido {
+  white-space: pre-line;
+}
+.datos-comerciales {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1mm 5mm;
+  margin: 1.5mm 0 0;
+}

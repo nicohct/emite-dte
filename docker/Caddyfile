@@ -1,0 +1,10 @@
+# Borde opcional (perfil `edge` del compose de producción) para servidores con IP pública.
+# En el servidor no se usa: Cloudflare Tunnel llega directo a app en loopback.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000
+}

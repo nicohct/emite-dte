@@ -1,0 +1,16 @@
+# Respaldo diario de una instalación de Emite DTE. %i es el proyecto compose (facturador-prod).
+# Instalar (otra carpeta de clon o usuario: systemctl edit con Environment=CLON=… y User=…):
+#   sudo cp infra/respaldo/facturador-respaldo@.* infra/respaldo/facturador-respaldo-aviso@.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now facturador-respaldo@facturador-prod.timer
+# Si falla, facturador-respaldo-aviso@ manda un correo (SMTP_* y AVISO_CORREO del .env).
+[Unit]
+Description=Respaldo de Emite DTE (%i): base, XML/PDF y .env
+Requires=docker.service
+After=docker.service
+OnFailure=facturador-respaldo-aviso@%i.service
+
+[Service]
+Type=oneshot
+User=facturador
+Environment=CLON=/opt/facturador
+ExecStart=/bin/bash ${CLON}/infra/respaldo/respaldo.sh %i

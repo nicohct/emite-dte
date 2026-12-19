@@ -1,0 +1,1583 @@
+// Emite DTE — esquema de datos. Diseño en docs/04-modelo-de-datos.md.
+// Montos en pesos chilenos enteros (BigInt). Nada firmado se edita ni se borra.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Ambiente {
+  certificacion
+  produccion
+}
+
+enum EstadoCaf {
+  activo
+  agotado
+  anulado
+}
+
+enum EstadoFolio {
+  usado
+  anulado
+}
+
+enum TipoCliente {
+  empresa
+  consumidor_final
+}
+
+enum CondicionPago {
+  contado
+  credito
+}
+
+enum TipoProducto {
+  bien
+  servicio
+}
+
+/// De dónde salió un producto: creado a mano, de un CSV o de las líneas del historial importado.
+enum OrigenProducto {
+  manual
+  csv
+  historial
+}
+
+enum EstadoDte {
+  borrador
+  emitido
+  enviado_sii
+  aceptado
+  aceptado_reparos
+  rechazado
+  folio_anulado
+  anulado
+  /// Emitido por otro sistema (historial importado): nunca se envía al SII desde aquí (ADR-016).
+  importado
+  /// Borrador que no se emitirá: nunca se firmó, se conserva con su historial para la traza.
+  descartado
+}
+
+enum OrigenDte {
+  propio
+  SISTEMA_ANTERIOR
+  SII_GRATUITO
+  otro
+}
+
+enum EstadoEnvio {
+  pendiente
+  enviado
+  EPR
+  RPR
+  RCT
+  RCH
+  RSC
+  RFR
+  RCR
+  error_red
+}
+
+enum ActorTipo {
+  usuario
+  api_key
+  sistema
+}
+
+enum RolUsuario {
+  admin
+  emisor
+  consulta
+}
+
+model Emisor {
+  id                        String    @id @default(uuid()) @db.Uuid
+  rut                       String    @unique
+  razonSocial               String    @map("razon_social")
+  giro                      String
+  actecos                   Int[]
+  direccion                 String
+  comuna                    String
+  ciudad                    String
+  telefono                  String?
+  email                     String?
+  oficinaSii                String?   @map("oficina_sii")
+  nroResolucion             Int       @default(0) @map("nro_resolucion")
+  fechaResolucion           DateTime? @map("fecha_resolucion") @db.Date
+  casillaIntercambio        String?   @map("casilla_intercambio")
+  logoPath                  String?   @map("logo_path")
+  ambiente                  Ambiente  @default(certificacion)
+  /// Sólo para leer instalaciones antiguas: desde ADR-021 las plantillas viven en `plantillas`.
+  plantillaConfig           Json?     @map("plantilla_config")
+  /// Plantilla del PDF por omisión y, opcionalmente, una por tipo de documento (`{ "52": "<id>" }`).
+  plantillaPredeterminadaId String?   @map("plantilla_predeterminada_id") @db.Uuid
+  plantillasPorTipo         Json      @default("{}") @map("plantillas_por_tipo")
+  /// IVA del F29 (ADR-024): `{ diaPago: 12 | 20, ppmTasa?, remanenteInicial?: { periodo, monto } }`.
+  configIva                 Json      @default("{}") @map("config_iva")
+  createdAt                 DateTime  @default(now()) @map("created_at")
+  updatedAt                 DateTime  @updatedAt @map("updated_at")
+
+  certificados          Certificado[]
+  cafs                  Caf[]
+  empresas              Empresa[]
+  productos             Producto[]
+  dtes                  Dte[]
+  envios                EnvioSii[]
+  apiKeys               ApiKey[]
+  webhooks              Webhook[]
+  tareasSii             TareaSii[]
+  recibidos             DteRecibido[]
+  dtesSinXml            DteSinXml[]
+  plantillas            Plantilla[]
+  cotizaciones          Cotizacion[]
+  ordenesCompra         OrdenCompra[]
+  movimientosInventario MovimientoInventario[]
+  importaciones         Importacion[]
+  gastos                Gasto[]
+  rcvSecciones          RcvSeccion[]
+  f29Periodos           F29Periodo[]
+  foliosAnulados        FolioAnulado[]
+
+  @@map("emisores")
+}
+
+model Certificado {
+  id                 String   @id @default(uuid()) @db.Uuid
+  emisorId           String   @map("emisor_id") @db.Uuid
+  rutTitular         String   @map("rut_titular")
+  nombreTitular      String   @map("nombre_titular")
+  pfxCifrado         Bytes    @map("pfx_cifrado")
+  pfxPasswordCifrado Bytes    @map("pfx_password_cifrado")
+  vigenteDesde       DateTime @map("vigente_desde")
+  vigenteHasta       DateTime @map("vigente_hasta")
+  activo             Boolean  @default(false)
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  emisor Emisor @relation(fields: [emisorId], references: [id])
+
+  @@index([emisorId, activo])
+  @@map("certificados")
+}
+
+model Caf {
+  id                String    @id @default(uuid()) @db.Uuid
+  emisorId          String    @map("emisor_id") @db.Uuid
+  ambiente          Ambiente
+  tipoDte           Int       @map("tipo_dte")
+  folioDesde        Int       @map("folio_desde")
+  folioHasta        Int       @map("folio_hasta")
+  fechaAutorizacion DateTime  @map("fecha_autorizacion") @db.Date
+  xmlCifrado        Bytes     @map("xml_cifrado")
+  folioSiguiente    Int       @map("folio_siguiente")
+  estado            EstadoCaf @default(activo)
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  emisor Emisor          @relation(fields: [emisorId], references: [id])
+  folios FolioAsignado[]
+
+  @@unique([emisorId, ambiente, tipoDte, folioDesde])
+  @@index([emisorId, ambiente, tipoDte, estado])
+  @@map("caf")
+}
+
+model FolioAsignado {
+  id         String      @id @default(uuid()) @db.Uuid
+  cafId      String      @map("caf_id") @db.Uuid
+  emisorId   String      @map("emisor_id") @db.Uuid
+  ambiente   Ambiente
+  tipoDte    Int         @map("tipo_dte")
+  folio      Int
+  dteId      String?     @map("dte_id") @db.Uuid
+  estado     EstadoFolio @default(usado)
+  asignadoEn DateTime    @default(now()) @map("asignado_en")
+
+  caf Caf  @relation(fields: [cafId], references: [id])
+  dte Dte? @relation(fields: [dteId], references: [id])
+
+  @@unique([emisorId, ambiente, tipoDte, folio])
+  @@map("folios_asignados")
+}
+
+/// Último aviso por correo de una situación de «Folios y certificado» (pocos folios, CAF o
+/// certificado por vencer): evita repetirlo antes de tiempo. La fila se borra cuando la situación
+/// se resuelve, así que si vuelve a ocurrir se avisa de nuevo.
+model AvisoVencimiento {
+  /// `folios:<emisor>:<tipo>`, `caf:<id>` o `certificado:<id>`.
+  clave     String   @id
+  /// Gravedad con que se avisó: si sube, se avisa de inmediato.
+  nivel     Int
+  enviadoEn DateTime @map("enviado_en")
+
+  @@map("avisos_vencimiento")
+}
+
+model Empresa {
+  id            String        @id @default(uuid()) @db.Uuid
+  emisorId      String        @map("emisor_id") @db.Uuid
+  /// Null sólo en un proveedor extranjero (`codigoPais` distinto de CL), que lleva `idExtranjero`
+  /// (ADR-026).
+  rut           String?
+  /// Identificación tributaria del proveedor extranjero (Tax ID, VAT, NIF).
+  idExtranjero  String?       @map("id_extranjero")
+  razonSocial   String        @map("razon_social")
+  giro          String?
+  esCliente     Boolean       @default(true) @map("es_cliente")
+  esProveedor   Boolean       @default(false) @map("es_proveedor")
+  tipoCliente   TipoCliente   @default(empresa) @map("tipo_cliente")
+  codigoPais    String        @default("CL") @map("codigo_pais")
+  condicionPago CondicionPago @default(contado) @map("condicion_pago")
+  diasCredito   Int           @default(0) @map("dias_credito")
+  notas         String?
+  activo        Boolean       @default(true)
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+
+  emisor        Emisor             @relation(fields: [emisorId], references: [id])
+  direcciones   EmpresaDireccion[]
+  contactos     EmpresaContacto[]
+  correosDte    EmpresaCorreo[]
+  dtes          Dte[]
+  recibidos     DteRecibido[]
+  cotizaciones  Cotizacion[]
+  ordenesCompra OrdenCompra[]
+  gastos        Gasto[]
+
+  @@unique([emisorId, rut])
+  @@map("empresas")
+}
+
+model EmpresaDireccion {
+  id          String  @id @default(uuid()) @db.Uuid
+  empresaId   String  @map("empresa_id") @db.Uuid
+  direccion   String
+  comuna      String
+  ciudad      String
+  esPrincipal Boolean @default(false) @map("es_principal")
+
+  empresa Empresa @relation(fields: [empresaId], references: [id])
+
+  @@map("empresa_direcciones")
+}
+
+/// De dónde salió un correo DTE de una empresa.
+enum OrigenCorreo {
+  manual
+  csv
+  importacion
+  sii
+  documento
+}
+
+/// Correos a los que se envían los DTE de una empresa (su casilla de intercambio y otros). Varios a la
+/// vez: si la casilla cambia, la anterior sigue activa hasta desactivarla. Se envía a todos los activos.
+model EmpresaCorreo {
+  id        String       @id @default(uuid()) @db.Uuid
+  empresaId String       @map("empresa_id") @db.Uuid
+  /// En minúsculas, sin espacios.
+  email     String
+  origen    OrigenCorreo @default(manual)
+  activo    Boolean      @default(true)
+  createdAt DateTime     @default(now()) @map("created_at")
+  updatedAt DateTime     @updatedAt @map("updated_at")
+
+  empresa Empresa @relation(fields: [empresaId], references: [id])
+
+  @@unique([empresaId, email])
+  @@map("empresa_correos")
+}
+
+model EmpresaContacto {
+  id        String  @id @default(uuid()) @db.Uuid
+  empresaId String  @map("empresa_id") @db.Uuid
+  nombre    String
+  email     String?
+  telefono  String?
+  cargo     String?
+
+  empresa Empresa @relation(fields: [empresaId], references: [id])
+
+  @@map("empresa_contactos")
+}
+
+model Producto {
+  id                      String         @id @default(uuid()) @db.Uuid
+  emisorId                String         @map("emisor_id") @db.Uuid
+  codigo                  String
+  nombre                  String         @db.VarChar(80)
+  descripcion             String?
+  tipo                    TipoProducto   @default(bien)
+  unidad                  String         @default("UN")
+  /// Precio unitario neto; admite decimales como PrcItem (p. ej. 4201,68 para un bruto de 5.000).
+  precioNeto              Decimal        @map("precio_neto") @db.Decimal(18, 6)
+  exento                  Boolean        @default(false)
+  impuestoAdicionalCodigo Int?           @map("impuesto_adicional_codigo")
+  categoria               String?
+  activo                  Boolean        @default(true)
+  origen                  OrigenProducto @default(manual)
+  /// Producto que lo absorbió al fusionar: este queda inactivo y todo lo que apunte a él se
+  /// resuelve en aquel (ADR-022). Nunca se borra: las líneas antiguas lo citan.
+  fusionadoEnId           String?        @map("fusionado_en_id") @db.Uuid
+  /// Lleva inventario (sólo bienes, ADR-026): stock y costo se mueven en la misma transacción que
+  /// cada movimiento.
+  controlaStock           Boolean        @default(false) @map("controla_stock")
+  /// Puede quedar negativo: la emisión no espera al inventario.
+  stock                   Decimal        @default(0) @db.Decimal(18, 6)
+  /// Costo promedio ponderado por unidad, en pesos.
+  costoPromedio           Decimal        @default(0) @map("costo_promedio") @db.Decimal(18, 6)
+  createdAt               DateTime       @default(now()) @map("created_at")
+  updatedAt               DateTime       @updatedAt @map("updated_at")
+
+  emisor           Emisor                 @relation(fields: [emisorId], references: [id])
+  precios          ProductoPrecio[]
+  items            DteItem[]
+  fusionadoEn      Producto?              @relation("fusion", fields: [fusionadoEnId], references: [id])
+  absorbidos       Producto[]             @relation("fusion")
+  alias            ProductoAlias[]
+  cotizacionItems  CotizacionItem[]
+  ordenCompraItems OrdenCompraItem[]
+  movimientos      MovimientoInventario[]
+
+  @@unique([emisorId, codigo])
+  @@index([emisorId, fusionadoEnId])
+  @@map("productos")
+}
+
+/// Código o nombre (normalizado) con que un producto se conoció antes de fusionarlo o
+/// recodificarlo: una línea del historial o un CSV que lo traiga cae en el producto correcto.
+model ProductoAlias {
+  id         String   @id @default(uuid()) @db.Uuid
+  emisorId   String   @map("emisor_id") @db.Uuid
+  productoId String   @map("producto_id") @db.Uuid
+  /// Texto normalizado (mayúsculas, sin tildes, un espacio entre palabras).
+  alias      String
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  producto Producto @relation(fields: [productoId], references: [id])
+
+  @@unique([emisorId, alias])
+  @@index([productoId])
+  @@map("producto_alias")
+}
+
+model ProductoPrecio {
+  id           String   @id @default(uuid()) @db.Uuid
+  productoId   String   @map("producto_id") @db.Uuid
+  precioNeto   Decimal  @map("precio_neto") @db.Decimal(18, 6)
+  vigenteDesde DateTime @default(now()) @map("vigente_desde")
+
+  producto Producto @relation(fields: [productoId], references: [id])
+
+  @@index([productoId, vigenteDesde])
+  @@map("producto_precios")
+}
+
+model Dte {
+  id                   String    @id @default(uuid()) @db.Uuid
+  emisorId             String    @map("emisor_id") @db.Uuid
+  ambiente             Ambiente
+  origen               OrigenDte @default(propio)
+  tipoDte              Int       @map("tipo_dte")
+  folio                Int?
+  fechaEmision         DateTime  @map("fecha_emision") @db.Date
+  fechaVencimiento     DateTime? @map("fecha_vencimiento") @db.Date
+  formaPago            Int       @default(1) @map("forma_pago")
+  receptorId           String?   @map("receptor_id") @db.Uuid
+  receptorSnapshot     Json      @map("receptor_snapshot")
+  montoNeto            BigInt    @default(0) @map("monto_neto")
+  montoExento          BigInt    @default(0) @map("monto_exento")
+  tasaIva              Decimal   @default(19) @map("tasa_iva") @db.Decimal(5, 2)
+  iva                  BigInt    @default(0)
+  montoTotal           BigInt    @default(0) @map("monto_total")
+  descuentoGlobalPct   Decimal?  @map("descuento_global_pct") @db.Decimal(5, 2)
+  descuentoGlobalMonto BigInt?   @map("descuento_global_monto")
+  indTraslado          Int?      @map("ind_traslado")
+  tipoDespacho         Int?      @map("tipo_despacho")
+  /// Datos del traslado (Res. Ex. SII 144/2026), forma `DatosTransporte` de dte-core. Guarda las
+  /// marcas «Diferido»/«Sin Dato» que el XML no admite en RUT y fechas, para la versión impresa.
+  transporte           Json?
+  estado               EstadoDte @default(borrador)
+  estadoSii            String?   @map("estado_sii")
+  estadoSiiDetalle     String?   @map("estado_sii_detalle")
+  trackId              String?   @map("track_id")
+  xmlDte               String?   @map("xml_dte")
+  xmlSobreSii          String?   @map("xml_sobre_sii")
+  xmlSobreCliente      String?   @map("xml_sobre_cliente")
+  xmlSha256            String?   @map("xml_sha256")
+  ted                  String?
+  pdfPath              String?   @map("pdf_path")
+  plantillaVersion     String?   @map("plantilla_version")
+  /// Unidad del SII del domicilio del emisor al emitir (recuadro rojo); no va en el XML. Null en
+  /// el historial importado: se deduce de la comuna de origen de su XML.
+  oficinaSii           String?   @map("oficina_sii")
+  /// Cotización desde la que se facturó (ADR-023); la referencia COT va además en el XML.
+  cotizacionId         String?   @map("cotizacion_id") @db.Uuid
+  enviadoReceptorEn    DateTime? @map("enviado_receptor_en")
+  observaciones        String?
+  createdByTipo        ActorTipo @default(sistema) @map("created_by_tipo")
+  createdById          String?   @map("created_by_id")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  emisor                Emisor                 @relation(fields: [emisorId], references: [id])
+  receptor              Empresa?               @relation(fields: [receptorId], references: [id])
+  cotizacion            Cotizacion?            @relation(fields: [cotizacionId], references: [id])
+  items                 DteItem[]
+  referencias           DteReferencia[]
+  movimientosInventario MovimientoInventario[]
+  eventos               DteEvento[]
+  envios                EnvioSiiDte[]
+  folios                FolioAsignado[]
+
+  @@unique([emisorId, ambiente, tipoDte, folio])
+  @@index([receptorId, fechaEmision])
+  @@index([emisorId, estado])
+  @@map("dtes")
+}
+
+model DteItem {
+  id             String   @id @default(uuid()) @db.Uuid
+  dteId          String   @map("dte_id") @db.Uuid
+  nroLinea       Int      @map("nro_linea")
+  productoId     String?  @map("producto_id") @db.Uuid
+  codigo         String?
+  nombre         String   @db.VarChar(80)
+  descripcion    String?
+  cantidad       Decimal  @db.Decimal(18, 6)
+  unidad         String?
+  precioUnitario Decimal  @map("precio_unitario") @db.Decimal(18, 6)
+  descuentoPct   Decimal? @map("descuento_pct") @db.Decimal(5, 2)
+  descuentoMonto BigInt?  @map("descuento_monto")
+  monto          BigInt
+  exento         Boolean  @default(false)
+
+  dte      Dte       @relation(fields: [dteId], references: [id])
+  producto Producto? @relation(fields: [productoId], references: [id])
+
+  @@unique([dteId, nroLinea])
+  @@map("dte_items")
+}
+
+model DteReferencia {
+  id         String   @id @default(uuid()) @db.Uuid
+  dteId      String   @map("dte_id") @db.Uuid
+  nroLinea   Int      @map("nro_linea")
+  tipoDocRef String   @map("tipo_doc_ref")
+  folioRef   String   @map("folio_ref")
+  fechaRef   DateTime @map("fecha_ref") @db.Date
+  codigoRef  Int?     @map("codigo_ref")
+  razon      String?
+
+  dte Dte @relation(fields: [dteId], references: [id])
+
+  @@unique([dteId, nroLinea])
+  @@map("dte_referencias")
+}
+
+model EnvioSii {
+  id               String      @id @default(uuid()) @db.Uuid
+  emisorId         String      @map("emisor_id") @db.Uuid
+  ambiente         Ambiente
+  xmlEnvio         String      @map("xml_envio")
+  trackId          String?     @map("track_id")
+  estado           EstadoEnvio @default(pendiente)
+  respuestaUpload  Json?       @map("respuesta_upload")
+  respuestaEstado  Json?       @map("respuesta_estado")
+  intentos         Int         @default(0)
+  proximoIntentoEn DateTime?   @map("proximo_intento_en")
+  ultimoError      String?     @map("ultimo_error")
+  enviadoEn        DateTime?   @map("enviado_en")
+  resueltoEn       DateTime?   @map("resuelto_en")
+  createdAt        DateTime    @default(now()) @map("created_at")
+  updatedAt        DateTime    @updatedAt @map("updated_at")
+
+  emisor Emisor        @relation(fields: [emisorId], references: [id])
+  dtes   EnvioSiiDte[]
+
+  @@index([estado, proximoIntentoEn])
+  @@map("envios_sii")
+}
+
+model EnvioSiiDte {
+  envioId   String  @map("envio_id") @db.Uuid
+  dteId     String  @map("dte_id") @db.Uuid
+  estadoDte String? @map("estado_dte")
+  glosa     String?
+
+  envio EnvioSii @relation(fields: [envioId], references: [id])
+  dte   Dte      @relation(fields: [dteId], references: [id])
+
+  @@id([envioId, dteId])
+  @@map("envios_sii_dtes")
+}
+
+/// Historial interno: append-only. El usuario de la aplicación no tiene UPDATE/DELETE aquí.
+model DteEvento {
+  id         String    @id @default(uuid()) @db.Uuid
+  dteId      String    @map("dte_id") @db.Uuid
+  tipo       String
+  payload    Json?
+  actorTipo  ActorTipo @map("actor_tipo")
+  actorId    String?   @map("actor_id")
+  ocurridoEn DateTime  @default(now()) @map("ocurrido_en")
+
+  dte Dte @relation(fields: [dteId], references: [id])
+
+  @@index([dteId, ocurridoEn])
+  @@map("dte_eventos")
+}
+
+/// Personas que usan la interfaz. Cada instalación es de una empresa: los usuarios ven todos sus emisores.
+model Usuario {
+  id               String     @id @default(uuid()) @db.Uuid
+  email            String     @unique
+  nombre           String
+  /// scrypt: "scrypt$N$r$p$sal$hash" (ver apps/api/src/auth/claves.ts).
+  passwordHash     String     @map("password_hash")
+  rol              RolUsuario @default(consulta)
+  activo           Boolean    @default(true)
+  /// Clave temporal (alta o restablecimiento): sólo puede cambiarla hasta elegir una propia.
+  debeCambiarClave Boolean    @default(true) @map("debe_cambiar_clave")
+  intentosFallidos Int        @default(0) @map("intentos_fallidos")
+  bloqueadoHasta   DateTime?  @map("bloqueado_hasta")
+  ultimoAcceso     DateTime?  @map("ultimo_acceso")
+  createdAt        DateTime   @default(now()) @map("created_at")
+  updatedAt        DateTime   @updatedAt @map("updated_at")
+
+  sesiones Sesion[]
+
+  @@map("usuarios")
+}
+
+/// Sesión de la interfaz. La cookie lleva un token aleatorio; aquí sólo se guarda su SHA-256.
+model Sesion {
+  id          String   @id @default(uuid()) @db.Uuid
+  usuarioId   String   @map("usuario_id") @db.Uuid
+  tokenHash   String   @unique @map("token_hash")
+  creadaEn    DateTime @default(now()) @map("creada_en")
+  ultimoUsoEn DateTime @default(now()) @map("ultimo_uso_en")
+  /// Vence por inactividad (se extiende con el uso) y nunca después de un máximo desde la creación.
+  expiraEn    DateTime @map("expira_en")
+  ip          String?
+  userAgent   String?  @map("user_agent")
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@index([usuarioId])
+  @@index([expiraEn])
+  @@map("sesiones")
+}
+
+/// Credencial de un sistema integrado, acotada a un emisor y a alcances. La clave se muestra una vez.
+model ApiKey {
+  id          String    @id @default(uuid()) @db.Uuid
+  emisorId    String    @map("emisor_id") @db.Uuid
+  nombre      String
+  /// SHA-256 de la clave completa (la clave tiene 256 bits aleatorios).
+  keyHash     String    @unique @map("key_hash")
+  /// Inicio visible de la clave, para reconocerla en listados y registros.
+  prefijo     String
+  alcances    String[]
+  activo      Boolean   @default(true)
+  ultimoUsoEn DateTime? @map("ultimo_uso_en")
+  ultimoUsoIp String?   @map("ultimo_uso_ip")
+  creadaPorId String?   @map("creada_por_id")
+  revocadaEn  DateTime? @map("revocada_en")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  emisor Emisor @relation(fields: [emisorId], references: [id])
+
+  @@index([emisorId])
+  @@map("api_keys")
+}
+
+/// Auditoría append-only de cambios en catálogos y configuración.
+model Auditoria {
+  id         String    @id @default(uuid()) @db.Uuid
+  tabla      String
+  registroId String    @map("registro_id")
+  accion     String
+  antes      Json?
+  despues    Json?
+  actorTipo  ActorTipo @map("actor_tipo")
+  actorId    String?   @map("actor_id")
+  en         DateTime  @default(now())
+
+  @@index([tabla, registroId])
+  @@map("auditoria")
+}
+
+enum EstadoIdempotencia {
+  en_curso
+  completada
+}
+
+/// Claves `Idempotency-Key` de POST /dtes y POST /dtes/{id}/emitir, acotadas al emisor y a la
+/// credencial. Guarda la respuesta para devolverla tal cual ante un reintento.
+model Idempotencia {
+  id             String             @id @default(uuid()) @db.Uuid
+  emisorId       String             @map("emisor_id") @db.Uuid
+  /// "api_key:<id>", "usuario:<id>" o "admin".
+  credencial     String
+  clave          String
+  /// Operación ("crear_dte", "emitir_dte").
+  operacion      String
+  /// SHA-256 de la operación, el recurso y el cuerpo canónico: otra petición con la misma clave es un error.
+  huella         String
+  estado         EstadoIdempotencia @default(en_curso)
+  /// Documento creado o emitido con esta clave; un reintento tras una falla retoma este documento.
+  dteId          String?            @map("dte_id") @db.Uuid
+  status         Int?
+  /// Cuerpo JSON exacto que recibió el cliente (texto, no jsonb: se repite byte a byte).
+  respuesta      String?
+  /// Mientras una petición la procesa; vencido, otra puede retomarla (proceso caído).
+  bloqueadaHasta DateTime           @map("bloqueada_hasta")
+  expiraEn       DateTime           @map("expira_en")
+  createdAt      DateTime           @default(now()) @map("created_at")
+  updatedAt      DateTime           @updatedAt @map("updated_at")
+
+  @@unique([emisorId, credencial, clave])
+  @@index([expiraEn])
+  @@map("idempotencia")
+}
+
+enum EstadoEntrega {
+  pendiente
+  entregada
+  fallida
+}
+
+/// Destino de eventos de un emisor (conectores). El secreto firma cada entrega (HMAC-SHA256).
+model Webhook {
+  id             String   @id @default(uuid()) @db.Uuid
+  emisorId       String   @map("emisor_id") @db.Uuid
+  url            String
+  descripcion    String?
+  /// Tipos suscritos ("dte.aceptado"…).
+  eventos        String[]
+  /// `whsec_…` cifrado con MASTER_KEY: hace falta en claro para firmar.
+  secretoCifrado Bytes    @map("secreto_cifrado")
+  activo         Boolean  @default(true)
+  creadoPorId    String?  @map("creado_por_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  emisor   Emisor           @relation(fields: [emisorId], references: [id])
+  entregas WebhookEntrega[]
+
+  @@index([emisorId])
+  @@map("webhooks")
+}
+
+/// Un evento para un webhook. El cuerpo se fija al crearla: cada reintento envía los mismos bytes.
+model WebhookEntrega {
+  id               String        @id @default(uuid()) @db.Uuid
+  webhookId        String        @map("webhook_id") @db.Uuid
+  evento           String
+  dteId            String?       @map("dte_id") @db.Uuid
+  cuerpo           String
+  estado           EstadoEntrega @default(pendiente)
+  intentos         Int           @default(0)
+  proximoIntentoEn DateTime      @default(now()) @map("proximo_intento_en")
+  ultimoStatus     Int?          @map("ultimo_status")
+  ultimoError      String?       @map("ultimo_error")
+  ultimaRespuesta  String?       @map("ultima_respuesta")
+  entregadaEn      DateTime?     @map("entregada_en")
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+
+  webhook Webhook @relation(fields: [webhookId], references: [id])
+
+  @@index([webhookId, createdAt])
+  @@index([estado, proximoIntentoEn])
+  @@map("webhook_entregas")
+}
+
+enum TipoTareaSii {
+  /// Respaldo de DTE del sistema gratuito (MiPyme): emitidos y recibidos.
+  respaldo
+  /// Casilla de intercambio de los clientes según el SII.
+  casillas
+  /// Totales oficiales del Registro de Compras y Ventas por mes y estado (ADR-024).
+  registro
+  /// Pedir un CAF al SII o recuperar uno ya autorizado (ADR-028).
+  timbraje
+  /// Anular en el SII un tramo de folios sin usar (ADR-028).
+  anulacion
+}
+
+enum EstadoTareaSii {
+  pendiente
+  en_curso
+  completada
+  error
+}
+
+/// Trabajo del worker contra el portal del SII con el certificado del emisor (ADR-017). Una a la vez
+/// por emisor: el SII limita las sesiones abiertas.
+model TareaSii {
+  id            String         @id @default(uuid()) @db.Uuid
+  emisorId      String         @map("emisor_id") @db.Uuid
+  tipo          TipoTareaSii
+  estado        EstadoTareaSii @default(pendiente)
+  /// respaldo: `{ desde, hasta, emitidos, recibidos, crearProductos }`; casillas: `{ empresaIds? }`;
+  /// timbraje: `{ modo, tipoDte, cantidad?, minCantidad? }`; anulacion: `{ tipoDte, desde, hasta, motivo }`.
+  parametros    Json
+  /// Contadores que el worker actualiza mientras avanza.
+  avance        Json           @default("{}")
+  /// Documentos o clientes con error o advertencia (acotado), para revisarlos en la pantalla.
+  detalle       Json           @default("[]")
+  errorCodigo   String?        @map("error_codigo")
+  errorMensaje  String?        @map("error_mensaje")
+  creadoPorTipo ActorTipo      @default(sistema) @map("creado_por_tipo")
+  creadoPorId   String?        @map("creado_por_id")
+  iniciadaEn    DateTime?      @map("iniciada_en")
+  terminadaEn   DateTime?      @map("terminada_en")
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+
+  emisor Emisor @relation(fields: [emisorId], references: [id])
+
+  @@index([emisorId, createdAt])
+  @@map("tareas_sii")
+}
+
+enum OrigenRecibido {
+  /// Llegó a la casilla de intercambio (IMAP).
+  correo
+  /// Respaldo de recibidos del sistema gratuito del SII.
+  sii
+}
+
+/// Revisión comercial de un documento recibido. El reclamo y la aceptación ante el SII se hacen por
+/// ahora en el portal del SII; aquí se registra lo decidido.
+enum EstadoRecibido {
+  pendiente
+  aceptado
+  reclamado
+}
+
+/// DTE que otro contribuyente emitió a nombre de un emisor de esta instalación (ADR-018). Inmutable
+/// como los emitidos: los bytes del `<DTE>` y su SHA-256 se conservan tal cual llegaron.
+model DteRecibido {
+  id                   String         @id @default(uuid()) @db.Uuid
+  /// Nuestro emisor, que es el receptor del documento.
+  emisorId             String         @map("emisor_id") @db.Uuid
+  ambiente             Ambiente
+  origen               OrigenRecibido
+  rutEmisor            String         @map("rut_emisor")
+  razonSocialEmisor    String         @map("razon_social_emisor")
+  tipoDte              Int            @map("tipo_dte")
+  folio                Int
+  fechaEmision         DateTime       @map("fecha_emision") @db.Date
+  montoNeto            BigInt         @default(0) @map("monto_neto")
+  montoExento          BigInt         @default(0) @map("monto_exento")
+  iva                  BigInt         @default(0)
+  montoTotal           BigInt         @default(0) @map("monto_total")
+  xmlDte               String         @map("xml_dte")
+  xmlSha256            String         @map("xml_sha256")
+  firmaValida          Boolean        @map("firma_valida")
+  timbreValido         Boolean        @map("timbre_valido")
+  /// Lo que no cuadró al verificar (firma, timbre, RUT receptor…). Vacío si es íntegro.
+  errores              String[]       @default([])
+  /// Cuándo llegó a la casilla (fecha del correo) o se descargó del SII.
+  recibidoEn           DateTime       @map("recibido_en")
+  /// Último día para reclamar: 8 días corridos desde la recepción (Ley 19.983, art. 4).
+  plazoReclamo         DateTime       @map("plazo_reclamo") @db.Date
+  estado               EstadoRecibido @default(pendiente)
+  estadoNota           String?        @map("estado_nota")
+  estadoEn             DateTime?      @map("estado_en")
+  estadoPorId          String?        @map("estado_por_id")
+  /// Correo de origen: Message-ID y remitente.
+  correoMensajeId      String?        @map("correo_mensaje_id")
+  correoDe             String?        @map("correo_de")
+  /// Acuse de recibo (RespuestaDTE) devuelto al emisor por correo.
+  acuseXml             String?        @map("acuse_xml")
+  acuseEnviadoEn       DateTime?      @map("acuse_enviado_en")
+  acuseA               String?        @map("acuse_a")
+  acuseError           String?        @map("acuse_error")
+  proveedorId          String?        @map("proveedor_id") @db.Uuid
+  /// Orden de compra nuestra que esta factura cubre: por la referencia 801 o a mano (ADR-026).
+  ordenCompraId        String?        @map("orden_compra_id") @db.Uuid
+  /// Impuestos adicionales o retenciones del XML (`ImptoReten`): `[{ tipo, tasa, monto }]`.
+  impuestosAdicionales Json?          @map("impuestos_adicionales")
+  /// Cuándo se extrajeron las líneas y referencias del XML; null en los recibidos antiguos hasta
+  /// que se completen (ADR-022, fase 2b).
+  lineasEn             DateTime?      @map("lineas_en")
+  /// Última acción que el SII tiene registrada (ACD, ERM, RCD, RFP o RFT), hecha desde aquí o
+  /// vista en sus eventos. Con ella la decisión ya no se deshace en la bandeja (ADR-025).
+  siiAccion            String?        @map("sii_accion")
+  /// Eventos del Registro de Aceptación o Reclamo del SII (WSRECLAMO) en la última consulta:
+  /// `[{ accion, glosa, rutResponsable, fecha }]` (ADR-025).
+  siiEventos           Json?          @map("sii_eventos")
+  siiConsultadoEn      DateTime?      @map("sii_consultado_en")
+  createdAt            DateTime       @default(now()) @map("created_at")
+  updatedAt            DateTime       @updatedAt @map("updated_at")
+
+  emisor            Emisor                  @relation(fields: [emisorId], references: [id])
+  proveedor         Empresa?                @relation(fields: [proveedorId], references: [id])
+  ordenCompra       OrdenCompra?            @relation(fields: [ordenCompraId], references: [id])
+  items             DteRecibidoItem[]
+  referencias       DteRecibidoReferencia[]
+  tramitesSii       TramiteRecibidoSii[]
+  gastosImportacion ImportacionGasto[]
+
+  @@unique([emisorId, ambiente, rutEmisor, tipoDte, folio])
+  @@index([emisorId, estado, plazoReclamo])
+  @@index([ordenCompraId])
+  @@map("dtes_recibidos")
+}
+
+/// Cada intento de aceptar o reclamar un recibido ante el SII (WSRECLAMO), con lo que respondió.
+/// Sólo se agregan filas: la acción es definitiva en el SII y esto es su rastro (ADR-025).
+model TramiteRecibidoSii {
+  id            String    @id @default(uuid()) @db.Uuid
+  recibidoId    String    @map("recibido_id") @db.Uuid
+  /// ACD, ERM, RCD, RFP o RFT.
+  accion        String
+  /// `codResp` del SII; null si no respondió (red), y entonces no se sabe si quedó registrada.
+  codigoSii     Int?      @map("codigo_sii")
+  glosa         String
+  /// registrado, ya_registrado, reintentar, rechazado o sin_respuesta.
+  resultado     String
+  nota          String?
+  createdByTipo ActorTipo @default(sistema) @map("created_by_tipo")
+  createdById   String?   @map("created_by_id")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  recibido DteRecibido @relation(fields: [recibidoId], references: [id])
+
+  @@index([recibidoId])
+  @@map("tramites_recibidos_sii")
+}
+
+/// Hasta dónde se leyó la casilla de intercambio (IMAP). Se lee por UID sin marcar nada en el
+/// servidor: la casilla la siguen usando personas y otras instalaciones.
+model CasillaLeida {
+  id          String   @id @default(uuid()) @db.Uuid
+  /// `usuario@host/INBOX`.
+  casilla     String   @unique
+  uidValidity BigInt   @map("uid_validity")
+  ultimoUid   BigInt   @map("ultimo_uid")
+  leidaEn     DateTime @default(now()) @map("leida_en")
+  ultimoError String?  @map("ultimo_error")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("casillas_leidas")
+}
+
+/// Folio anulado en sii.cl («Anulación de folios»), registrado aquí para que la continuidad de
+/// folios lo explique y la emisión no lo use. No depende de un CAF cargado: los folios del
+/// historial de otro sistema también se anulan. Un rango registrado de una vez comparte `lote_id`.
+model FolioAnulado {
+  id                String    @id @default(uuid()) @db.Uuid
+  emisorId          String    @map("emisor_id") @db.Uuid
+  ambiente          Ambiente
+  tipoDte           Int       @map("tipo_dte")
+  folio             Int
+  loteId            String    @map("lote_id") @db.Uuid
+  /// Fecha de la anulación en el SII; null si aún no se sabe.
+  fechaAnulacionSii DateTime? @map("fecha_anulacion_sii") @db.Date
+  motivo            String
+  createdByTipo     ActorTipo @default(sistema) @map("created_by_tipo")
+  createdById       String?   @map("created_by_id")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  emisor Emisor @relation(fields: [emisorId], references: [id])
+
+  @@unique([emisorId, ambiente, tipoDte, folio])
+  @@index([loteId])
+  @@map("folios_anulados")
+}
+
+/// Documento emitido que el SII registra (RCV) pero cuyo XML no existe (ADR-020): sólo los datos
+/// del registro. Nunca se firma, imprime, envía ni reenvía; un XML del mismo folio lo reemplaza.
+model DteSinXml {
+  id                  String    @id @default(uuid()) @db.Uuid
+  emisorId            String    @map("emisor_id") @db.Uuid
+  ambiente            Ambiente
+  tipoDte             Int       @map("tipo_dte")
+  folio               Int
+  fechaEmision        DateTime  @map("fecha_emision") @db.Date
+  receptorRut         String    @map("receptor_rut")
+  receptorRazonSocial String    @map("receptor_razon_social")
+  montoExento         BigInt    @default(0) @map("monto_exento")
+  montoNeto           BigInt    @default(0) @map("monto_neto")
+  iva                 BigInt    @default(0)
+  montoTotal          BigInt    @map("monto_total")
+  /// De dónde salen los datos (hoy sólo `RCV`) y qué sistema lo emitió.
+  fuente              String
+  etiqueta            String
+  /// La fila del registro tal como vino, con sus nombres de columna.
+  datosFuente         Json      @map("datos_fuente")
+  createdByTipo       ActorTipo @default(sistema) @map("created_by_tipo")
+  createdById         String?   @map("created_by_id")
+  createdAt           DateTime  @default(now()) @map("created_at")
+
+  emisor Emisor @relation(fields: [emisorId], references: [id])
+
+  @@unique([emisorId, ambiente, tipoDte, folio])
+  @@index([emisorId, fechaEmision])
+  @@map("dtes_sin_xml")
+}
+
+/// Plantilla del PDF de un emisor (ADR-021): configuración y cuántas líneas de detalle caben en una
+/// hoja de cada papel (el SII exige que el documento quepa en una hoja).
+model Plantilla {
+  id        String   @id @default(uuid()) @db.Uuid
+  emisorId  String   @map("emisor_id") @db.Uuid
+  nombre    String
+  config    Json
+  /// `{ carta, oficio, version }`: líneas que caben, medidas con Gotenberg al guardar.
+  capacidad Json?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  emisor Emisor @relation(fields: [emisorId], references: [id])
+
+  @@unique([emisorId, nombre])
+  @@map("plantillas")
+}
+
+/// Estado comercial de una cotización (ADR-023). `facturada` cuando todas sus líneas se facturaron.
+enum EstadoCotizacion {
+  borrador
+  enviada
+  aceptada
+  rechazada
+  vencida
+  facturada
+  anulada
+}
+
+enum OrigenCotizacion {
+  propia
+  /// Creada por otro sistema (un CRM, por ejemplo) por la API, con `origenNombre` e `idExterno`.
+  externa
+}
+
+/// Documento comercial no tributario: numeración propia por emisor, se convierte en factura o
+/// guía con referencia COT. Las líneas guardan nombre y código como se cotizaron.
+model Cotizacion {
+  id                   String           @id @default(uuid()) @db.Uuid
+  emisorId             String           @map("emisor_id") @db.Uuid
+  numero               Int
+  origen               OrigenCotizacion @default(propia)
+  origenNombre         String?          @map("origen_nombre")
+  idExterno            String?          @map("id_externo")
+  /// Número con que la identifica el sistema de origen («C-3008»): se muestra en vez del correlativo
+  /// y va como folio de la referencia COT al facturar.
+  numeroExterno        String?          @map("numero_externo") @db.VarChar(30)
+  fechaEmision         DateTime         @map("fecha_emision") @db.Date
+  vigenteHasta         DateTime?        @map("vigente_hasta") @db.Date
+  receptorId           String           @map("receptor_id") @db.Uuid
+  receptorSnapshot     Json             @map("receptor_snapshot")
+  formaPago            Int?             @map("forma_pago")
+  montoNeto            BigInt           @default(0) @map("monto_neto")
+  montoExento          BigInt           @default(0) @map("monto_exento")
+  tasaIva              Decimal          @default(19) @map("tasa_iva") @db.Decimal(5, 2)
+  iva                  BigInt           @default(0)
+  montoTotal           BigInt           @default(0) @map("monto_total")
+  descuentoGlobalPct   Decimal?         @map("descuento_global_pct") @db.Decimal(5, 2)
+  descuentoGlobalMonto BigInt?          @map("descuento_global_monto")
+  /// Para el cliente (condiciones, plazos de entrega): va al PDF.
+  condiciones          String?
+  /// Internas: no van al PDF.
+  observaciones        String?
+  /// Orden de compra del cliente: al facturar va como referencia 801.
+  ocNumero             String?          @map("oc_numero") @db.VarChar(18)
+  ocFecha              DateTime?        @map("oc_fecha") @db.Date
+  estado               EstadoCotizacion @default(borrador)
+  estadoEn             DateTime?        @map("estado_en")
+  estadoNota           String?          @map("estado_nota")
+  enviadaEn            DateTime?        @map("enviada_en")
+  createdByTipo        ActorTipo        @default(sistema) @map("created_by_tipo")
+  createdById          String?          @map("created_by_id")
+  createdAt            DateTime         @default(now()) @map("created_at")
+  updatedAt            DateTime         @updatedAt @map("updated_at")
+
+  emisor   Emisor           @relation(fields: [emisorId], references: [id])
+  receptor Empresa          @relation(fields: [receptorId], references: [id])
+  items    CotizacionItem[]
+  dtes     Dte[]
+
+  @@unique([emisorId, numero])
+  @@unique([emisorId, origenNombre, idExterno])
+  @@index([emisorId, estado, fechaEmision])
+  @@map("cotizaciones")
+}
+
+model CotizacionItem {
+  id                String   @id @default(uuid()) @db.Uuid
+  cotizacionId      String   @map("cotizacion_id") @db.Uuid
+  nroLinea          Int      @map("nro_linea")
+  productoId        String?  @map("producto_id") @db.Uuid
+  codigo            String?
+  nombre            String   @db.VarChar(80)
+  descripcion       String?
+  cantidad          Decimal  @db.Decimal(18, 6)
+  unidad            String?
+  precioUnitario    Decimal  @map("precio_unitario") @db.Decimal(18, 6)
+  descuentoPct      Decimal? @map("descuento_pct") @db.Decimal(5, 2)
+  descuentoMonto    BigInt?  @map("descuento_monto")
+  monto             BigInt
+  exento            Boolean  @default(false)
+  /// Cuánto de la línea ya se llevó a un DTE (facturación parcial).
+  cantidadFacturada Decimal  @default(0) @map("cantidad_facturada") @db.Decimal(18, 6)
+
+  cotizacion Cotizacion @relation(fields: [cotizacionId], references: [id])
+  producto   Producto?  @relation(fields: [productoId], references: [id])
+
+  @@unique([cotizacionId, nroLinea])
+  @@map("cotizacion_items")
+}
+
+// --- Órdenes de compra a proveedores (ADR-026) ---
+
+enum EstadoOrdenCompra {
+  borrador
+  enviada
+  confirmada
+  /// Las dos siguientes las pone el sistema con las recepciones de mercadería.
+  recibida_parcial
+  recibida
+  /// Manual: no se espera nada más, aunque falte.
+  cerrada
+  anulada
+}
+
+/// Documento comercial no tributario a un proveedor: numeración propia por emisor, moneda (CLP o
+/// extranjera, sin IVA), recepciones por línea y vínculo con la factura del proveedor en Recibidos.
+model OrdenCompra {
+  id                   String            @id @default(uuid()) @db.Uuid
+  emisorId             String            @map("emisor_id") @db.Uuid
+  numero               Int
+  fechaEmision         DateTime          @map("fecha_emision") @db.Date
+  fechaEntrega         DateTime?         @map("fecha_entrega") @db.Date
+  lugarEntrega         String?           @map("lugar_entrega")
+  proveedorId          String            @map("proveedor_id") @db.Uuid
+  proveedorSnapshot    Json              @map("proveedor_snapshot")
+  /// ISO 4217. CLP: montos enteros e IVA; otra moneda: dos decimales y sin IVA.
+  moneda               String            @default("CLP") @db.VarChar(3)
+  /// Pesos por unidad de la moneda, informativo (el costo real sale de la DIN, etapa 3).
+  tipoCambio           Decimal?          @map("tipo_cambio") @db.Decimal(18, 6)
+  incoterm             String?           @db.VarChar(3)
+  formaPago            Int?              @map("forma_pago")
+  montoNeto            Decimal           @default(0) @map("monto_neto") @db.Decimal(18, 2)
+  montoExento          Decimal           @default(0) @map("monto_exento") @db.Decimal(18, 2)
+  tasaIva              Decimal           @default(19) @map("tasa_iva") @db.Decimal(5, 2)
+  iva                  Decimal           @default(0) @db.Decimal(18, 2)
+  montoTotal           Decimal           @default(0) @map("monto_total") @db.Decimal(18, 2)
+  descuentoGlobalPct   Decimal?          @map("descuento_global_pct") @db.Decimal(5, 2)
+  descuentoGlobalMonto Decimal?          @map("descuento_global_monto") @db.Decimal(18, 2)
+  /// Para el proveedor: van al PDF.
+  condiciones          String?
+  /// Internas: no van al PDF.
+  observaciones        String?
+  estado               EstadoOrdenCompra @default(borrador)
+  estadoEn             DateTime?         @map("estado_en")
+  estadoNota           String?           @map("estado_nota")
+  enviadaEn            DateTime?         @map("enviada_en")
+  createdByTipo        ActorTipo         @default(sistema) @map("created_by_tipo")
+  createdById          String?           @map("created_by_id")
+  createdAt            DateTime          @default(now()) @map("created_at")
+  updatedAt            DateTime          @updatedAt @map("updated_at")
+
+  emisor        Emisor                 @relation(fields: [emisorId], references: [id])
+  proveedor     Empresa                @relation(fields: [proveedorId], references: [id])
+  items         OrdenCompraItem[]
+  recepciones   OrdenCompraRecepcion[]
+  recibidos     DteRecibido[]
+  /// Carpeta de importación a la que pertenece (etapa 3); a lo más una.
+  importacionId String?                @map("importacion_id") @db.Uuid
+  importacion   Importacion?           @relation(fields: [importacionId], references: [id])
+
+  @@unique([emisorId, numero])
+  @@index([emisorId, estado, fechaEmision])
+  @@map("ordenes_compra")
+}
+
+model OrdenCompraItem {
+  id               String   @id @default(uuid()) @db.Uuid
+  ordenCompraId    String   @map("orden_compra_id") @db.Uuid
+  nroLinea         Int      @map("nro_linea")
+  /// Del catálogo (inventario e historial de precios, etapa 2) o null en una línea libre.
+  productoId       String?  @map("producto_id") @db.Uuid
+  codigo           String?
+  nombre           String   @db.VarChar(80)
+  descripcion      String?
+  cantidad         Decimal  @db.Decimal(18, 6)
+  unidad           String?
+  precioUnitario   Decimal  @map("precio_unitario") @db.Decimal(18, 6)
+  descuentoPct     Decimal? @map("descuento_pct") @db.Decimal(5, 2)
+  descuentoMonto   Decimal? @map("descuento_monto") @db.Decimal(18, 2)
+  monto            Decimal  @db.Decimal(18, 2)
+  exento           Boolean  @default(false)
+  /// Suma de las recepciones de la línea.
+  cantidadRecibida Decimal  @default(0) @map("cantidad_recibida") @db.Decimal(18, 6)
+  /// Peso total de la línea, para prorratear gastos por peso en una importación.
+  pesoKg           Decimal? @map("peso_kg") @db.Decimal(18, 3)
+
+  ordenCompra       OrdenCompra                @relation(fields: [ordenCompraId], references: [id])
+  producto          Producto?                  @relation(fields: [productoId], references: [id])
+  recepciones       OrdenCompraRecepcionItem[]
+  movimientos       MovimientoInventario[]
+  gastosImportacion ImportacionGasto[]
+
+  @@unique([ordenCompraId, nroLinea])
+  @@map("orden_compra_items")
+}
+
+/// Una entrega del proveedor: qué llegó de cada línea y cuándo. En la etapa 2 será la entrada al
+/// inventario.
+model OrdenCompraRecepcion {
+  id            String    @id @default(uuid()) @db.Uuid
+  ordenCompraId String    @map("orden_compra_id") @db.Uuid
+  fecha         DateTime  @db.Date
+  /// Guía o documento con que llegó, y lo que haya que anotar.
+  nota          String?
+  createdByTipo ActorTipo @default(sistema) @map("created_by_tipo")
+  createdById   String?   @map("created_by_id")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  ordenCompra OrdenCompra                @relation(fields: [ordenCompraId], references: [id])
+  items       OrdenCompraRecepcionItem[]
+
+  @@index([ordenCompraId])
+  @@map("orden_compra_recepciones")
+}
+
+model OrdenCompraRecepcionItem {
+  id          String  @id @default(uuid()) @db.Uuid
+  recepcionId String  @map("recepcion_id") @db.Uuid
+  itemId      String  @map("item_id") @db.Uuid
+  cantidad    Decimal @db.Decimal(18, 6)
+
+  recepcion OrdenCompraRecepcion @relation(fields: [recepcionId], references: [id], onDelete: Cascade)
+  item      OrdenCompraItem      @relation(fields: [itemId], references: [id])
+
+  @@unique([recepcionId, itemId])
+  @@map("orden_compra_recepcion_items")
+}
+
+/// Líneas de un documento recibido, tal como las trae su XML (para el libro de compras y las
+/// compras por producto; no se vinculan al catálogo de productos del emisor).
+model DteRecibidoItem {
+  id             String   @id @default(uuid()) @db.Uuid
+  recibidoId     String   @map("recibido_id") @db.Uuid
+  nroLinea       Int      @map("nro_linea")
+  codigo         String?
+  nombre         String   @db.VarChar(80)
+  descripcion    String?
+  cantidad       Decimal? @db.Decimal(18, 6)
+  unidad         String?
+  precioUnitario Decimal? @map("precio_unitario") @db.Decimal(18, 6)
+  descuentoPct   Decimal? @map("descuento_pct") @db.Decimal(5, 2)
+  descuentoMonto BigInt?  @map("descuento_monto")
+  monto          BigInt
+  exento         Boolean  @default(false)
+
+  recibido DteRecibido @relation(fields: [recibidoId], references: [id])
+
+  @@unique([recibidoId, nroLinea])
+  @@map("dtes_recibidos_items")
+}
+
+model DteRecibidoReferencia {
+  id         String    @id @default(uuid()) @db.Uuid
+  recibidoId String    @map("recibido_id") @db.Uuid
+  nroLinea   Int       @map("nro_linea")
+  tipoDocRef String    @map("tipo_doc_ref")
+  folioRef   String    @map("folio_ref")
+  fechaRef   DateTime? @map("fecha_ref") @db.Date
+  codigoRef  Int?      @map("codigo_ref")
+  razon      String?
+
+  recibido DteRecibido @relation(fields: [recibidoId], references: [id])
+
+  @@unique([recibidoId, nroLinea])
+  @@map("dtes_recibidos_referencias")
+}
+
+// --- Registro de Compras y Ventas del SII e IVA del F29 (ADR-024) ---
+
+enum OperacionRcv {
+  ventas
+  compras
+}
+
+/// Estado contable de un documento en el RCV del SII. Las ventas sólo tienen REGISTRO.
+enum EstadoRcv {
+  REGISTRO
+  PENDIENTE
+  NO_INCLUIR
+  RECLAMADO
+}
+
+/// Resultado de comparar un documento del RCV con lo propio (`dtes` y `dtes_sin_xml` en ventas,
+/// `dtes_recibidos` en compras). Lo propio que el SII no tiene se calcula al vuelo, no se guarda.
+enum CuadraturaRcv {
+  coincide
+  monto_distinto
+  solo_sii
+}
+
+/// Una sección del RCV de un mes: ventas o compras, en uno de los estados del SII. Guarda el
+/// resumen oficial que entregó el portal (`resumenRegistro`, sin captcha) y de qué archivo CSV se
+/// cargó el detalle por documento (que el SII sólo entrega con captcha, descargado a mano).
+model RcvSeccion {
+  id             String       @id @default(uuid()) @db.Uuid
+  emisorId       String       @map("emisor_id") @db.Uuid
+  /// AAAA-MM.
+  periodo        String
+  operacion      OperacionRcv
+  estado         EstadoRcv
+  /// Totales por tipo de documento según el SII: `[{ tipoDte, nombre, documentos, montoExento,
+  /// montoNeto, iva, ivaNoRecuperable, ivaUsoComun, montoTotal }]`.
+  resumenSii     Json?        @map("resumen_sii")
+  resumenEn      DateTime?    @map("resumen_en")
+  /// Última carga del detalle: cuándo, de qué archivo y quién.
+  detalleEn      DateTime?    @map("detalle_en")
+  archivoNombre  String?      @map("archivo_nombre")
+  archivoSha256  String?      @map("archivo_sha256")
+  cargadoPorTipo ActorTipo?   @map("cargado_por_tipo")
+  cargadoPorId   String?      @map("cargado_por_id")
+  filas          Int          @default(0)
+  filasConError  Int          @default(0) @map("filas_con_error")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  emisor     Emisor         @relation(fields: [emisorId], references: [id])
+  documentos RcvDocumento[]
+
+  @@unique([emisorId, periodo, operacion, estado])
+  @@map("rcv_secciones")
+}
+
+/// Un documento del detalle del RCV tal como lo informa el SII, con el resultado de la cuadratura.
+/// Se reemplaza entero al volver a cargar la sección: es el dato del SII, no un documento nuestro.
+/// Los vínculos a lo propio son identificadores sin clave foránea: `dtes_sin_xml` se borra al
+/// importar el XML del mismo folio y la cuadratura se rehace al cargar de nuevo.
+model RcvDocumento {
+  id                     String        @id @default(uuid()) @db.Uuid
+  seccionId              String        @map("seccion_id") @db.Uuid
+  emisorId               String        @map("emisor_id") @db.Uuid
+  periodo                String
+  operacion              OperacionRcv
+  estado                 EstadoRcv
+  tipoDte                Int           @map("tipo_dte")
+  folio                  Int
+  /// Cliente (ventas) o proveedor (compras).
+  rutContraparte         String        @map("rut_contraparte")
+  razonSocial            String        @map("razon_social")
+  fechaEmision           DateTime      @map("fecha_emision") @db.Date
+  fechaRecepcionSii      DateTime?     @map("fecha_recepcion_sii")
+  fechaAcuse             DateTime?     @map("fecha_acuse")
+  fechaReclamo           DateTime?     @map("fecha_reclamo")
+  /// «Del Giro», «Activo Fijo», «Supermercado»… (tipo de venta o de compra según el SII).
+  tipoTransaccion        String?       @map("tipo_transaccion")
+  montoExento            BigInt        @default(0) @map("monto_exento")
+  montoNeto              BigInt        @default(0) @map("monto_neto")
+  /// IVA; en compras, el recuperable.
+  iva                    BigInt        @default(0)
+  ivaNoRecuperable       BigInt        @default(0) @map("iva_no_recuperable")
+  codigoIvaNoRecuperable String?       @map("codigo_iva_no_recuperable")
+  ivaUsoComun            BigInt        @default(0) @map("iva_uso_comun")
+  netoActivoFijo         BigInt        @default(0) @map("neto_activo_fijo")
+  ivaActivoFijo          BigInt        @default(0) @map("iva_activo_fijo")
+  ivaRetenido            BigInt        @default(0) @map("iva_retenido")
+  /// `[{ codigo, valor, tasa }]` de «Otro Imp.» del CSV.
+  otrosImpuestos         Json?         @map("otros_impuestos")
+  montoTotal             BigInt        @map("monto_total")
+  refTipo                Int?          @map("ref_tipo")
+  refFolio               Int?          @map("ref_folio")
+  /// La fila del CSV tal como vino, con sus nombres de columna.
+  datosFuente            Json          @map("datos_fuente")
+  dteId                  String?       @map("dte_id") @db.Uuid
+  dteSinXmlId            String?       @map("dte_sin_xml_id") @db.Uuid
+  dteRecibidoId          String?       @map("dte_recibido_id") @db.Uuid
+  cuadratura             CuadraturaRcv
+  /// Montos que difieren: `{ montoNeto: { sii, propio }, … }`.
+  diferencias            Json?
+  createdAt              DateTime      @default(now()) @map("created_at")
+
+  seccion RcvSeccion @relation(fields: [seccionId], references: [id], onDelete: Cascade)
+
+  @@unique([seccionId, tipoDte, folio, rutContraparte])
+  @@index([emisorId, periodo, operacion])
+  @@map("rcv_documentos")
+}
+
+/// Lo que la empresa escribe a mano de la declaración de un mes: la propuesta de F29 del SII y lo
+/// declarado. Sirve para comparar con la estimación y para encadenar el remanente real.
+model F29Periodo {
+  id           String   @id @default(uuid()) @db.Uuid
+  emisorId     String   @map("emisor_id") @db.Uuid
+  /// AAAA-MM del período tributario (las ventas y compras de ese mes).
+  periodo      String
+  /// `{ debito, credito, remanenteAnterior, ivaDeterminado, ppm, total }` en pesos, de la propuesta.
+  propuestaSii Json?    @map("propuesta_sii")
+  /// `{ total, remanenteSiguiente, fecha }` de lo declarado y pagado en sii.cl.
+  declarado    Json?
+  nota         String?
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  emisor Emisor @relation(fields: [emisorId], references: [id])
+
+  @@unique([emisorId, periodo])
+  @@map("f29_periodos")
+}
+
+enum TipoMovimientoInventario {
+  stock_inicial
+  entrada_compra
+  salida_venta
+  ajuste
+  /// Deshace otro movimiento (recepción deshecha, nota de crédito que anula, costeo reabierto).
+  reverso
+  /// Cambia el valor sin cambiar la cantidad: el costo final de una importación.
+  ajuste_costo
+}
+
+/// Kardex: cada cambio de stock con su costo, y el stock y costo promedio que dejó (ADR-026). No se
+/// edita ni se borra; un error se corrige con un reverso o un ajuste.
+model MovimientoInventario {
+  id                String                   @id @default(uuid()) @db.Uuid
+  emisorId          String                   @map("emisor_id") @db.Uuid
+  productoId        String                   @map("producto_id") @db.Uuid
+  fecha             DateTime                 @db.Date
+  tipo              TipoMovimientoInventario
+  /// Positiva entra, negativa sale.
+  cantidad          Decimal                  @db.Decimal(18, 6)
+  /// Pesos por unidad: el de la compra en una entrada, el promedio vigente en una salida.
+  costoUnitario     Decimal                  @map("costo_unitario") @db.Decimal(18, 6)
+  /// Pesos que suma (o resta) al valor del stock un ajuste de costo; cero en los demás.
+  valor             Decimal                  @default(0) @db.Decimal(18, 2)
+  stockResultante   Decimal                  @map("stock_resultante") @db.Decimal(18, 6)
+  costoResultante   Decimal                  @map("costo_resultante") @db.Decimal(18, 6)
+  /// Documento emitido que lo originó (venta o nota de crédito).
+  dteId             String?                  @map("dte_id") @db.Uuid
+  ordenCompraItemId String?                  @map("orden_compra_item_id") @db.Uuid
+  /// Recepción de la OC; sin llave foránea: deshacer la recepción la borra y el kardex queda.
+  recepcionId       String?                  @map("recepcion_id") @db.Uuid
+  reversoDeId       String?                  @unique @map("reverso_de_id") @db.Uuid
+  importacionId     String?                  @map("importacion_id") @db.Uuid
+  nota              String?
+  createdByTipo     ActorTipo                @default(sistema) @map("created_by_tipo")
+  createdById       String?                  @map("created_by_id")
+  createdAt         DateTime                 @default(now()) @map("created_at")
+
+  emisor          Emisor                @relation(fields: [emisorId], references: [id])
+  producto        Producto              @relation(fields: [productoId], references: [id])
+  dte             Dte?                  @relation(fields: [dteId], references: [id])
+  ordenCompraItem OrdenCompraItem?      @relation(fields: [ordenCompraItemId], references: [id])
+  reversoDe       MovimientoInventario? @relation("reverso", fields: [reversoDeId], references: [id])
+  importacion     Importacion?          @relation(fields: [importacionId], references: [id])
+  reversadoPor    MovimientoInventario? @relation("reverso")
+
+  @@index([productoId, createdAt])
+  @@index([dteId])
+  @@index([recepcionId])
+  @@map("movimientos_inventario")
+}
+
+enum EstadoImportacion {
+  abierta
+  cerrada
+}
+
+enum MetodoProrrateo {
+  fob
+  peso
+  cantidad
+  directo
+}
+
+enum OrigenGastoImportacion {
+  /// Factura u otro documento de Recibidos: cuenta su neto y exento, no el IVA.
+  recibido
+  /// Gasto sin DTE (tabla `gastos`): flete o seguro pagado afuera, agente sin factura…
+  gasto
+  /// Derechos y otros cargos pagados con la DIN (el IVA de la DIN no es costo).
+  din
+}
+
+/// Carpeta de una importación (ADR-026, etapa 3): sus OC, la DIN y los gastos que se prorratean
+/// para llegar al costo final de cada producto.
+model Importacion {
+  id            String            @id @default(uuid()) @db.Uuid
+  emisorId      String            @map("emisor_id") @db.Uuid
+  numero        Int
+  nombre        String?
+  /// La de sus OC (todas en la misma).
+  moneda        String            @default("USD") @db.VarChar(3)
+  /// Pesos por unidad de la moneda según la DIN: valoriza el FOB al cerrar.
+  tipoCambio    Decimal?          @map("tipo_cambio") @db.Decimal(18, 6)
+  dinNumero     String?           @map("din_numero")
+  dinFecha      DateTime?         @map("din_fecha") @db.Date
+  /// IVA pagado con la DIN: crédito fiscal (fila 914 del Registro), no costo.
+  dinIva        BigInt?           @map("din_iva")
+  notas         String?
+  estado        EstadoImportacion @default(abierta)
+  cerradaEn     DateTime?         @map("cerrada_en")
+  /// Lo calculado al cerrar, por línea: FOB, gastos, costo final, provisional y ajuste.
+  costeo        Json?
+  createdByTipo ActorTipo         @default(sistema) @map("created_by_tipo")
+  createdById   String?           @map("created_by_id")
+  createdAt     DateTime          @default(now()) @map("created_at")
+  updatedAt     DateTime          @updatedAt @map("updated_at")
+
+  emisor      Emisor                 @relation(fields: [emisorId], references: [id])
+  ordenes     OrdenCompra[]
+  gastos      ImportacionGasto[]
+  movimientos MovimientoInventario[]
+
+  @@unique([emisorId, numero])
+  @@map("importaciones")
+}
+
+/// Un costo de la carpeta y cómo se reparte entre sus líneas.
+model ImportacionGasto {
+  id                String                 @id @default(uuid()) @db.Uuid
+  importacionId     String                 @map("importacion_id") @db.Uuid
+  origen            OrigenGastoImportacion
+  concepto          String
+  /// Pesos que van al costo (sin IVA). Un recibido puede repartirse entre carpetas.
+  monto             BigInt
+  metodo            MetodoProrrateo        @default(fob)
+  /// Con el método directo, la línea que lo absorbe entero.
+  ordenCompraItemId String?                @map("orden_compra_item_id") @db.Uuid
+  recibidoId        String?                @map("recibido_id") @db.Uuid
+  gastoId           String?                @map("gasto_id") @db.Uuid
+  createdAt         DateTime               @default(now()) @map("created_at")
+
+  importacion     Importacion      @relation(fields: [importacionId], references: [id], onDelete: Cascade)
+  ordenCompraItem OrdenCompraItem? @relation(fields: [ordenCompraItemId], references: [id])
+  recibido        DteRecibido?     @relation(fields: [recibidoId], references: [id])
+  gasto           Gasto?           @relation(fields: [gastoId], references: [id])
+
+  @@index([importacionId])
+  @@index([recibidoId])
+  @@map("importacion_gastos")
+}
+
+/// Gasto sin documento tributario chileno (ADR-026; la fase 8 lo reutiliza para los egresos):
+/// factura de un proveedor extranjero, flete o seguro pagado afuera, un comprobante sin XML.
+model Gasto {
+  id            String    @id @default(uuid()) @db.Uuid
+  emisorId      String    @map("emisor_id") @db.Uuid
+  fecha         DateTime  @db.Date
+  descripcion   String
+  /// Quién lo cobró: del catálogo o escrito.
+  proveedorId   String?   @map("proveedor_id") @db.Uuid
+  proveedor     String?
+  /// Número de factura extranjera, boleta o comprobante.
+  documento     String?
+  categoria     String?
+  moneda        String    @default("CLP") @db.VarChar(3)
+  montoMoneda   Decimal   @map("monto_moneda") @db.Decimal(18, 2)
+  tipoCambio    Decimal?  @map("tipo_cambio") @db.Decimal(18, 6)
+  /// Pesos: el monto, o el monto por el tipo de cambio.
+  monto         BigInt
+  notas         String?
+  createdByTipo ActorTipo @default(sistema) @map("created_by_tipo")
+  createdById   String?   @map("created_by_id")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  emisor        Emisor             @relation(fields: [emisorId], references: [id])
+  empresa       Empresa?           @relation(fields: [proveedorId], references: [id])
+  importaciones ImportacionGasto[]
+
+  @@index([emisorId, fecha])
+  @@map("gastos")
+}
+
+// --- Inteligencia artificial (ADR-029): claves de proveedores, límites de gasto y registro de uso ---
+
+enum ProveedorIa {
+  anthropic
+  openai
+  google
+}
+
+enum ResultadoIa {
+  ok
+  sin_datos
+  error
+}
+
+/// Clave API de un proveedor de IA, cifrada en reposo con MASTER_KEY (como el PFX). Una activa por
+/// proveedor; reemplazarla revoca la anterior. Nunca se devuelve entera: sólo su prefijo.
+model ClaveIa {
+  id           String      @id @default(uuid()) @db.Uuid
+  proveedor    ProveedorIa
+  claveCifrada Bytes       @map("clave_cifrada")
+  /// Inicio visible de la clave, para reconocerla (`sk-ant-api03-…`).
+  prefijo      String
+  /// Anthropic: workspace al que se cobra, sólo con una key de usuario (`sk-ant-usr-…`).
+  workspaceId  String?     @map("workspace_id")
+  /// Última vez que el proveedor la aceptó (listado de modelos).
+  verificadaEn DateTime?   @map("verificada_en")
+  ultimoUsoEn  DateTime?   @map("ultimo_uso_en")
+  activo       Boolean     @default(true)
+  creadaPorId  String?     @map("creada_por_id")
+  revocadaEn   DateTime?   @map("revocada_en")
+  createdAt    DateTime    @default(now()) @map("created_at")
+
+  @@index([proveedor, activo])
+  @@map("ia_claves")
+}
+
+/// Límite de gasto de la IA: la fila `*` vale para toda la instalación y las demás para una
+/// función (`autocompletado_rut`). Sin fila, la función corre sin tope propio.
+model LimiteIa {
+  funcion               String   @id
+  /// Apagada: la función no llama al proveedor aunque haya clave.
+  activo                Boolean  @default(true)
+  presupuestoMensualUsd Decimal? @map("presupuesto_mensual_usd") @db.Decimal(12, 4)
+  limiteDiarioUsd       Decimal? @map("limite_diario_usd") @db.Decimal(12, 4)
+  maxUsosDia            Int?     @map("max_usos_dia")
+  /// Porcentaje del presupuesto mensual desde el que se avisa en la interfaz.
+  avisoPorcentaje       Int      @default(80) @map("aviso_porcentaje")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  @@map("ia_limites")
+}
+
+/// Cada llamada a un modelo de IA (una fila por modelo y vuelta completa), con lo que consumió y
+/// su costo estimado en dólares según la tabla de precios del momento. Append-only.
+model UsoIa {
+  id                   String      @id @default(uuid()) @db.Uuid
+  emisorId             String?     @map("emisor_id") @db.Uuid
+  funcion              String
+  proveedor            ProveedorIa
+  modelo               String
+  /// Sobre qué se consultó (el RUT buscado), para reconocer el uso en el listado.
+  referencia           String?
+  tokensEntrada        Int         @default(0) @map("tokens_entrada")
+  tokensSalida         Int         @default(0) @map("tokens_salida")
+  tokensCacheLectura   Int         @default(0) @map("tokens_cache_lectura")
+  tokensCacheEscritura Int         @default(0) @map("tokens_cache_escritura")
+  /// Búsquedas web del proveedor (se cobran aparte de los tokens).
+  busquedas            Int         @default(0)
+  costoUsd             Decimal     @map("costo_usd") @db.Decimal(12, 6)
+  ms                   Int
+  resultado            ResultadoIa
+  error                String?
+  actorTipo            ActorTipo   @map("actor_tipo")
+  actorId              String?     @map("actor_id")
+  createdAt            DateTime    @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@index([funcion, createdAt])
+  @@index([emisorId, createdAt])
+  @@map("ia_usos")
+}

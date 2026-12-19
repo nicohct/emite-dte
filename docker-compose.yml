@@ -1,0 +1,49 @@
+# Emite DTE — desarrollo local.
+# Levanta sólo la infraestructura (PostgreSQL, Gotenberg y Mailpit); api y web corren con pnpm en el host.
+#   docker compose up -d
+#   pnpm install && pnpm build && pnpm db:migrate && pnpm dev   (api en :3000)
+#   pnpm dev:web                                                 (web en :5173, proxy /api → :3000)
+name: emite-dte-dev
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: emite
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-emite}
+      POSTGRES_DB: ${DB_NAME:-emite_dev}
+      TZ: America/Santiago
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - pg_dev:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U emite -d ${DB_NAME:-emite_dev}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    command:
+      - 'gotenberg'
+      - '--chromium-max-concurrency=2'
+      - '--api-timeout=30s'
+    ports:
+      - '127.0.0.1:3005:3000'
+    healthcheck:
+      test: ['CMD', 'curl', '-f', 'http://localhost:3000/health']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Captura el correo saliente en desarrollo: nada llega a casillas reales.
+  # SMTP en 127.0.0.1:1025, bandeja en http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports:
+      - '127.0.0.1:1025:1025'
+      - '127.0.0.1:8025:8025'
+
+volumes:
+  pg_dev:

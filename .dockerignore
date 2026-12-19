@@ -1,0 +1,30 @@
+# Contexto de construcción de la imagen: sólo el código. Nada de datos, secretos ni dependencias
+# instaladas en el equipo (la imagen instala las suyas con el lockfile).
+
+# Datos del emisor, credenciales y material tributario
+privado/
+.env
+.env.*
+!.env.example
+**/*.pfx
+**/*.p12
+**/*.pem
+**/*.key
+**/caf/
+**/archivos/
+
+# Dependencias y compilados del equipo
+**/node_modules/
+**/dist/
+**/.dev/
+**/coverage/
+**/*.tsbuildinfo
+apps/api/public/
+
+# Herramientas y metadatos
+.git/
+.github/
+.claude/
+**/*.log
+.DS_Store
+Thumbs.db
