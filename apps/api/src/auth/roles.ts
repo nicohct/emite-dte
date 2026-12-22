@@ -28,7 +28,7 @@ import { PrismaService } from '../comun/comun.module';
 import { validar } from '../comun/validacion';
 import { principalActual } from './contexto';
 import { Permiso } from './decoradores';
-import { administradorActual, exigirPuedeDar } from './escalada';
+import { administradorActual, exigirCubreUsuariosDelRol, exigirPuedeDar } from './escalada';
 
 const permisos = z
   .array(z.enum(PERMISOS as [NombrePermiso, ...NombrePermiso[]]))
@@ -199,12 +199,25 @@ export class RolesService implements OnModuleInit {
 
   /**
    * Regla de no escalar: quien no es Administrador no edita su propio rol (se daría permisos) ni un
-   * rol con permisos que él no tiene (cambiaría lo que pueden otros con más acceso).
+   * rol con permisos que él no tiene (cambiaría lo que pueden otros con más acceso), ni uno que
+   * tienen usuarios de empresas que él no ve.
    */
   private async exigirPuedeEditar(r: Rol): Promise<void> {
     const yo = administradorActual();
     if (yo.concesion.todo) return;
     exigirPuedeDar(yo, { todo: r.todo, permisos: r.permisos });
+    if (yo.emisores !== null) {
+      const conEsteRol = await this.prisma.cliente.usuario.findMany({
+        where: { rolId: r.id },
+        select: { emisoresPermitidos: { select: { emisorId: true } } },
+      });
+      exigirCubreUsuariosDelRol(
+        yo,
+        conEsteRol.map((u) =>
+          u.emisoresPermitidos.length ? u.emisoresPermitidos.map((e) => e.emisorId) : null,
+        ),
+      );
+    }
     const p = principalActual();
     if (p?.tipo === 'usuario') {
       const propio = await this.prisma.cliente.usuario.findFirst({

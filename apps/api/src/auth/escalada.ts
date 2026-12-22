@@ -83,6 +83,20 @@ export function exigirPuedeAdministrar(
   }
 }
 
+/**
+ * Editar un rol cambia lo que pueden todos los usuarios que lo tienen: quien no ve todas las
+ * empresas sólo edita un rol cuyos usuarios ven, cada uno, empresas que él también ve.
+ */
+export function exigirCubreUsuariosDelRol(
+  yo: Administrador,
+  empresasDeCadaUsuario: readonly (readonly string[] | null)[],
+): void {
+  if (empresasDeCadaUsuario.every((e) => cubreEmpresas(yo.emisores, e))) return;
+  rechazar(
+    'No puede modificar un rol que tienen usuarios de empresas a las que usted no tiene acceso',
+  );
+}
+
 /** Acciones de toda la instalación (auditoría completa, conector): Administrador que ve todas las empresas. */
 export function exigirTodo(): void {
   const yo = administradorActual();
