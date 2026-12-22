@@ -1,6 +1,6 @@
 import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { ClaveIa, LimiteIa, Prisma, ProveedorIa, UsoIa } from '@emite-dte/database';
-import { actorActual, principalActual } from '../auth/contexto';
+import { actorActual, condicionEmisor, principalActual } from '../auth/contexto';
 import { auditar } from '../comun/auditoria';
 import { CifradorService, ConfigService, PrismaService } from '../comun/comun.module';
 import { argsPagina, pagina, type Paginacion, type Pagina } from '../comun/paginacion';
@@ -559,7 +559,8 @@ export class IaService {
   async consumo(mes = mesDe(new Date())): Promise<ConsumoIa> {
     const { desde, hasta } = rangoMes(mes);
     const filas = await this.prisma.cliente.usoIa.findMany({
-      where: { createdAt: { gte: desde, lt: hasta } },
+      // Un usuario limitado a algunas empresas ve sólo el consumo de esas.
+      where: { createdAt: { gte: desde, lt: hasta }, emisorId: condicionEmisor() },
       orderBy: { createdAt: 'asc' },
     });
     return resumirUsos(mes, filas.map(usoPublico));
@@ -573,7 +574,7 @@ export class IaService {
     const filas = await this.prisma.cliente.usoIa.findMany({
       where: {
         ...(filtro.funcion ? { funcion: filtro.funcion } : {}),
-        ...(filtro.emisorId ? { emisorId: filtro.emisorId } : {}),
+        emisorId: condicionEmisor(filtro.emisorId),
         ...(rango ? { createdAt: { gte: rango.desde, lt: rango.hasta } } : {}),
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],

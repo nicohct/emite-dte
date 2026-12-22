@@ -9,7 +9,7 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import { Alcance } from '../auth/decoradores';
+import { Alcance, Permiso } from '../auth/decoradores';
 import { validar } from '../comun/validacion';
 import { esquemaCaf } from '../emisores/emisores.schemas';
 import { esquemaAnulacion, esquemaContinuidadQuery } from './folios.schemas';
@@ -20,12 +20,14 @@ export class FoliosController {
   constructor(private readonly folios: FoliosService) {}
 
   @Post('caf')
+  @Permiso('configuracion:sensible')
   cargarCaf(@Param('emisorId') emisorId: string, @Body() cuerpo: unknown) {
     const datos = validar(esquemaCaf, cuerpo);
     return this.folios.cargarCaf(emisorId, datos.xml, datos.folioInicial);
   }
 
   @Get('folios')
+  @Permiso('configuracion:ver')
   @Alcance('dte:leer')
   resumen(@Param('emisorId') emisorId: string) {
     return this.folios.resumen(emisorId);
@@ -33,6 +35,7 @@ export class FoliosController {
 
   /** Folios faltantes por tipo, con los documentos vecinos y lo anulado en el SII. */
   @Get('folios/continuidad')
+  @Permiso('configuracion:ver')
   @Alcance('dte:leer')
   continuidad(@Param('emisorId') emisorId: string, @Query() query: unknown) {
     return this.folios.continuidad(emisorId, validar(esquemaContinuidadQuery, query));
@@ -40,11 +43,13 @@ export class FoliosController {
 
   /** Registra un rango ya anulado en sii.cl (sólo admin): la emisión no lo usará. */
   @Post('folios/anulados')
+  @Permiso('configuracion:sensible')
   anular(@Param('emisorId') emisorId: string, @Body() cuerpo: unknown) {
     return this.folios.anular(emisorId, validar(esquemaAnulacion, cuerpo));
   }
 
   @Delete('folios/anulados/:loteId')
+  @Permiso('configuracion:sensible')
   @HttpCode(204)
   async quitarAnulacion(
     @Param('emisorId') emisorId: string,

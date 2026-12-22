@@ -11,7 +11,7 @@ import {
 import type { Prisma } from '@emite-dte/database';
 import { z } from 'zod';
 import { actorActual } from '../auth/contexto';
-import { Alcance } from '../auth/decoradores';
+import { Alcance, Permiso } from '../auth/decoradores';
 import { auditar } from '../comun/auditoria';
 import { ConfigService, PrismaService } from '../comun/comun.module';
 import { argsPagina, esquemaPaginacion, pagina } from '../comun/paginacion';
@@ -222,6 +222,7 @@ export class SinXmlController {
   constructor(private readonly servicio: SinXmlService) {}
 
   @Get()
+  @Permiso('ventas:ver')
   @Alcance('dte:leer')
   listar(@Query() query: unknown) {
     return this.servicio.listar(validar(esquemaFiltroSinXml, query));
@@ -229,6 +230,7 @@ export class SinXmlController {
 
   /** Sin `@Alcance`: sólo administradores, como el resto de la importación del historial. */
   @Post('importar')
+  @Permiso('administracion:modificar')
   importar(@Body() cuerpo: unknown) {
     return this.servicio.importar(validar(esquemaImportacionSinXml, cuerpo));
   }

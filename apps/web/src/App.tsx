@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { ErrorApi, EVENTO_SIN_SESION, get, post } from './api';
 import { Aviso, Cargando, Modal } from './componentes';
 import { rut } from './formato';
@@ -20,11 +20,16 @@ import { FichaClientePagina, FichaProductoPagina } from './paginas/Fichas';
 import { Empresas } from './paginas/Empresas';
 import { EnviosPendientes, type EnvioPendiente } from './paginas/EnviosPendientes';
 import { Folios } from './paginas/Folios';
-import { CambiarClave, Ingreso } from './paginas/Ingreso';
+import { CambiarClave, Ingreso, RecuperarClave } from './paginas/Ingreso';
+import { CorreoSalida } from './paginas/CorreoSalida';
 import { ImportarHistorial } from './paginas/ImportarHistorial';
+import { Marco } from './marco/Marco';
+import { tienePermiso } from './permisos';
+import { Componentes } from './paginas/Componentes';
 import { Conector } from './paginas/Conector';
 import { Integraciones } from './paginas/Integraciones';
 import { Ia } from './paginas/Ia';
+import { Inicio } from './paginas/Inicio';
 import { Panel } from './paginas/Panel';
 import { NuevoEmisor } from './paginas/NuevoEmisor';
 import { Plantillas } from './paginas/Plantillas';
@@ -35,36 +40,22 @@ import { Recibidos } from './paginas/Recibidos';
 import { Registro } from './paginas/Registro';
 import { TraerSii } from './paginas/TraerSii';
 import { ROLES, Usuarios } from './paginas/Usuarios';
+import { Auditoria } from './paginas/Auditoria';
+import { PorReponer } from './paginas/PorReponer';
+import { CerrarMes } from './paginas/CerrarMes';
+import { CobrosPagos } from './paginas/CobrosPagos';
+import { Tesoreria } from './paginas/Tesoreria';
+import { Gastos } from './paginas/Gastos';
+import { FlujoCaja } from './paginas/FlujoCaja';
+import { EstoTienes } from './paginas/EstoTienes';
+import { Bancos } from './paginas/Bancos';
+import { Contabilidad } from './paginas/Contabilidad';
+import { LimiteError } from './ui/limite-error';
 import { Webhooks } from './paginas/Webhooks';
+import { Ayuda } from './paginas/Ayuda';
 import type { Emisor, Yo } from './tipos';
 
 const CLAVE_EMISOR = 'emite.emisorId';
-
-const CLAVE_CONFIGURACION = 'emite.menuConfiguracion';
-
-/** Páginas del grupo «Configuración» del menú. */
-const RUTAS_CONFIGURACION = [
-  '/emisor',
-  '/folios',
-  '/plantilla',
-  '/puesta-en-marcha',
-  '/usuarios',
-  '/integraciones',
-  '/conector',
-  '/ia',
-  '/webhooks',
-  '/importar-historial',
-  '/traer-sii',
-  '/emisores/nuevo',
-];
-
-function leerConfiguracionAbierta(): boolean {
-  try {
-    return localStorage.getItem(CLAVE_CONFIGURACION) === '1';
-  } catch {
-    return false;
-  }
-}
 
 function leerEmisorGuardado(): string | null {
   try {
@@ -76,6 +67,7 @@ function leerEmisorGuardado(): string | null {
 
 /** Sesión primero: sin sesión, ingreso; con contraseña temporal, cambio obligatorio. */
 export function App() {
+  const ubicacion = useLocation();
   const [version, setVersion] = useState(0);
   const [expirada, setExpirada] = useState(false);
   const yo = useCarga(
@@ -118,12 +110,15 @@ export function App() {
         ? {
             yo: actual,
             puede: (a) => actual.alcances.includes('admin') || actual.alcances.includes(a),
+            tiene: (...permisos) => tienePermiso(actual, permisos),
             cerrarSesion,
           }
         : null,
     [actual],
   );
 
+  // El enlace de «olvidé mi contraseña» funciona con o sin sesión.
+  if (ubicacion.pathname === '/recuperar-clave') return <RecuperarClave />;
   if (yo.cargando && !yo.datos && !actual) return <Cargando texto="Cargando…" />;
   if (yo.error && !actual) return <Aviso>No se pudo contactar la API: {yo.error}</Aviso>;
   if (!sesion) {
@@ -145,26 +140,11 @@ export function App() {
 }
 
 function Aplicacion() {
-  const { yo, puede } = useSesion();
+  const { yo, tiene, cerrarSesion } = useSesion();
   const [cuenta, setCuenta] = useState(false);
   const [elegido, setElegido] = useState<string | null>(leerEmisorGuardado);
   const navegar = useNavigate();
-  // En pantallas angostas el menú va plegado bajo la marca; se cierra al cambiar de página.
-  const [menuAbierto, setMenuAbierto] = useState(false);
   const { pathname } = useLocation();
-  useEffect(() => setMenuAbierto(false), [pathname]);
-  // La configuración va plegada; se abre sola en sus páginas y recuerda si se dejó abierta.
-  const [configuracionGuardada, setConfiguracionGuardada] = useState(leerConfiguracionAbierta);
-  const configuracionAbierta =
-    configuracionGuardada || RUTAS_CONFIGURACION.some((r) => pathname.startsWith(r));
-  const alternarConfiguracion = (abierta: boolean) => {
-    setConfiguracionGuardada(abierta);
-    try {
-      localStorage.setItem(CLAVE_CONFIGURACION, abierta ? '1' : '0');
-    } catch {
-      // sin almacenamiento: el estado dura la sesión
-    }
-  };
   const {
     datos: emisores,
     error,
@@ -200,139 +180,82 @@ function Aplicacion() {
   );
   const nPendientes = pendientes.datos?.length ?? 0;
 
-  const soloAdmin = (elemento: JSX.Element) =>
-    puede('admin') ? elemento : <Aviso tipo="info">Sólo para administradores.</Aviso>;
-  const soloEmite = (elemento: JSX.Element) =>
-    puede('dte:emitir') ? elemento : <Aviso tipo="info">Su rol no emite.</Aviso>;
+  /** La página, o un aviso si su rol no tiene ninguno de los permisos (ADR-033). */
+  const con = (permisos: Parameters<typeof tiene>, elemento: JSX.Element) =>
+    tiene(...permisos) ? (
+      elemento
+    ) : (
+      <Aviso tipo="info">Su rol no tiene acceso a esta página.</Aviso>
+    );
+  const soloAdmin = (elemento: JSX.Element) => con(['administracion:ver'], elemento);
 
   return (
-    <div className="marco">
-      <aside className={`lateral${menuAbierto ? ' abierto' : ''}`}>
-        <div className="cabecera-lateral">
-          <div className="marca">
-            Emite <span>DTE</span>
-          </div>
-          <button
-            className="boton-menu"
-            aria-expanded={menuAbierto}
-            aria-controls="menu-lateral"
-            onClick={() => setMenuAbierto((a) => !a)}
-          >
-            {menuAbierto ? '✕ Cerrar' : '☰ Menú'}
-            {!menuAbierto && nPendientes > 0 && (
-              <span className="contador" title="Envíos pendientes al SII">
-                {nPendientes}
-              </span>
-            )}
-          </button>
-        </div>
-        {contexto && (
-          <div className="emisor-actual">
-            <strong>{contexto.emisor.razonSocial}</strong>
-            <span>{rut(contexto.emisor.rut)}</span>
-            <span
-              className={`insignia ${contexto.emisor.ambiente === 'produccion' ? 'verde' : 'amarillo'}`}
-            >
-              {contexto.emisor.ambiente === 'produccion' ? 'Producción' : 'Certificación (Maullin)'}
-            </span>
-          </div>
-        )}
-        <nav id="menu-lateral">
-          {puede('dte:emitir') && (
-            <NavLink to="/emitir" className="destacado">
-              + Emitir documento
-            </NavLink>
-          )}
-          <NavLink to="/panel">Panel de ventas</NavLink>
-          <NavLink to="/documentos">Documentos</NavLink>
-          {nPendientes > 0 && (
-            <NavLink to="/envios" className="pendientes">
-              Envíos pendientes <span className="contador">{nPendientes}</span>
-            </NavLink>
-          )}
-          <NavLink to="/cotizaciones">Cotizaciones</NavLink>
-          <NavLink to="/recibidos">Recibidos</NavLink>
-          <NavLink to="/ordenes-compra">Órdenes de compra</NavLink>
-          <NavLink to="/importaciones">Importaciones</NavLink>
-          <NavLink to="/registro">Registro de compras y ventas</NavLink>
-          {puede('catalogo:leer') && <NavLink to="/clientes">Clientes y proveedores</NavLink>}
-          {puede('catalogo:leer') && <NavLink to="/productos">Productos</NavLink>}
-          {puede('catalogo:leer') && <NavLink to="/inventario">Inventario</NavLink>}
-          <button
-            className={`grupo-menu${configuracionAbierta ? ' abierto' : ''}`}
-            aria-expanded={configuracionAbierta}
-            aria-controls="menu-configuracion"
-            onClick={() => alternarConfiguracion(!configuracionAbierta)}
-          >
-            Configuración
-          </button>
-          <div id="menu-configuracion" className="submenu" hidden={!configuracionAbierta}>
-            <NavLink to="/emisor">Datos del emisor</NavLink>
-            <NavLink to="/folios">Folios y certificado</NavLink>
-            <NavLink to="/plantilla">Plantillas del PDF</NavLink>
-            {puede('admin') && (
-              <>
-                <span className="separador">Administración</span>
-                <NavLink to="/puesta-en-marcha">Puesta en marcha</NavLink>
-                <NavLink to="/usuarios">Usuarios</NavLink>
-                <NavLink to="/integraciones">Integraciones (API keys)</NavLink>
-                {yo.conector && <NavLink to="/conector">Conector</NavLink>}
-                <NavLink to="/ia">Inteligencia artificial</NavLink>
-                <NavLink to="/webhooks">Webhooks</NavLink>
-                <NavLink to="/importar-historial">Importar historial</NavLink>
-                <NavLink to="/traer-sii">Traer desde el SII</NavLink>
-                <NavLink to="/emisores/nuevo">Nuevo emisor</NavLink>
-              </>
-            )}
-          </div>
-        </nav>
-        <div className="pie-lateral">
-          <button className="enlace" onClick={() => setCuenta(true)}>
-            {yo.usuario.nombre} · {ROLES[yo.usuario.rol].nombre}
-          </button>
-          {salud.datos && (
-            <span className="tenue">
-              {salud.datos.ambiente} · {salud.datos.sha.slice(0, 7)}
-            </span>
-          )}
-        </div>
-      </aside>
-      <main className="principal">
-        {cargando && <Cargando />}
-        {error && <Aviso>No se pudo contactar la API: {error}</Aviso>}
-        {emisores &&
-          emisores.length === 0 &&
-          (puede('admin') ? (
-            <PuestaEnMarcha
-              alCrearEmisor={(e) => {
-                navegar('/puesta-en-marcha');
-                setElegido(e.id);
-                recargarEmisores();
-              }}
-            />
-          ) : (
-            <Aviso tipo="info">
-              No hay emisores cargados. Un administrador los crea desde «Nuevo emisor».
-            </Aviso>
-          ))}
-        {contexto && (
-          <EmisorContexto.Provider value={contexto}>
+    <Marco
+      acceso={{ tiene, conector: !!yo.conector }}
+      emisores={emisores ?? []}
+      emisor={contexto?.emisor ?? null}
+      alElegirEmisor={(id) => contexto?.elegir(id)}
+      usuario={{
+        nombre: yo.usuario.nombre,
+        rol: yo.usuario.rolNombre ?? ROLES[yo.usuario.rol].nombre,
+      }}
+      version={salud.datos ? `${salud.datos.ambiente} · ${salud.datos.sha.slice(0, 7)}` : null}
+      pendientesSii={nPendientes}
+      alAbrirCuenta={() => setCuenta(true)}
+      alCerrarSesion={cerrarSesion}
+    >
+      {cargando && <Cargando />}
+      {error && <Aviso>No se pudo contactar la API: {error}</Aviso>}
+      {emisores &&
+        emisores.length === 0 &&
+        (tiene('administracion:crear') ? (
+          <PuestaEnMarcha
+            alCrearEmisor={(e) => {
+              navegar('/puesta-en-marcha');
+              setElegido(e.id);
+              recargarEmisores();
+            }}
+          />
+        ) : (
+          <Aviso tipo="info">
+            No hay emisores cargados. Un administrador los crea en Configuración, «Nueva empresa».
+          </Aviso>
+        ))}
+      {contexto && (
+        <EmisorContexto.Provider value={contexto}>
+          <LimiteError clave={pathname}>
             <Routes>
-              <Route path="/" element={<Navigate to="/documentos" replace />} />
               <Route
-                path="/emitir"
+                path="/"
                 element={
-                  puede('dte:emitir') ? <Emitir /> : <Aviso tipo="info">Su rol no emite.</Aviso>
+                  tiene('ventas:ver', 'compras:ver', 'finanzas:ver', 'configuracion:ver') ? (
+                    <Inicio />
+                  ) : (
+                    <Navigate to="/inventario" replace />
+                  )
                 }
               />
+              <Route path="/emitir" element={con(['ventas:crear'], <Emitir />)} />
               <Route path="/cotizaciones" element={<Cotizaciones />} />
-              <Route path="/cotizaciones/nueva" element={soloEmite(<Cotizar />)} />
+              <Route
+                path="/cotizaciones/nueva"
+                element={con(['ventas:crear', 'ventas:modificar'], <Cotizar />)}
+              />
               <Route path="/cotizaciones/:id" element={<Cotizacion />} />
-              <Route path="/cotizaciones/:id/editar" element={soloEmite(<Cotizar />)} />
+              <Route
+                path="/cotizaciones/:id/editar"
+                element={con(['ventas:crear', 'ventas:modificar'], <Cotizar />)}
+              />
               <Route path="/ordenes-compra" element={<OrdenesCompra />} />
-              <Route path="/ordenes-compra/nueva" element={soloEmite(<OrdenarCompra />)} />
+              <Route
+                path="/ordenes-compra/nueva"
+                element={con(['compras:crear', 'compras:modificar'], <OrdenarCompra />)}
+              />
               <Route path="/ordenes-compra/:id" element={<OrdenCompra />} />
-              <Route path="/ordenes-compra/:id/editar" element={soloEmite(<OrdenarCompra />)} />
+              <Route
+                path="/ordenes-compra/:id/editar"
+                element={con(['compras:crear', 'compras:modificar'], <OrdenarCompra />)}
+              />
               <Route path="/panel" element={<Panel />} />
               <Route path="/documentos" element={<Documentos />} />
               <Route path="/documentos/sin-xml" element={<DocumentosSinXml />} />
@@ -340,6 +263,14 @@ function Aplicacion() {
               <Route path="/documentos/:id" element={<Documento />} />
               <Route path="/recibidos" element={<Recibidos />} />
               <Route path="/registro" element={<Registro />} />
+              <Route path="/cerrar-mes" element={<CerrarMes />} />
+              <Route path="/cobros-pagos" element={<CobrosPagos />} />
+              <Route path="/tesoreria" element={<Tesoreria />} />
+              <Route path="/gastos" element={<Gastos />} />
+              <Route path="/flujo-caja" element={<FlujoCaja />} />
+              <Route path="/esto-tienes" element={<EstoTienes />} />
+              <Route path="/bancos" element={<Bancos />} />
+              <Route path="/contabilidad" element={<Contabilidad />} />
               <Route path="/clientes" element={<Empresas />} />
               <Route path="/clientes/:id" element={<FichaClientePagina />} />
               <Route path="/productos" element={<Productos />} />
@@ -347,6 +278,7 @@ function Aplicacion() {
               <Route path="/inventario" element={<Inventario />} />
               <Route path="/importaciones" element={<Importaciones />} />
               <Route path="/importaciones/:id" element={<ImportacionDetalle />} />
+              <Route path="/inventario/por-reponer" element={<PorReponer />} />
               <Route path="/inventario/:id" element={<KardexProducto />} />
               <Route path="/emisor" element={<DatosEmisor alGuardar={recargarEmisores} />} />
               <Route path="/folios" element={<Folios />} />
@@ -364,23 +296,30 @@ function Aplicacion() {
                 )}
               />
               <Route path="/usuarios" element={soloAdmin(<Usuarios />)} />
+              <Route path="/auditoria" element={soloAdmin(<Auditoria />)} />
               <Route path="/integraciones" element={soloAdmin(<Integraciones />)} />
               <Route path="/conector" element={soloAdmin(<Conector />)} />
               <Route path="/ia" element={soloAdmin(<Ia />)} />
+              <Route path="/correo" element={soloAdmin(<CorreoSalida />)} />
               <Route path="/webhooks" element={soloAdmin(<Webhooks />)} />
               <Route
                 path="/importar-historial"
-                element={soloAdmin(
+                element={con(
+                  ['administracion:modificar'],
                   <div className="pila ancha">
                     <ImportarHistorial />
                     <ImportarSinXml />
                   </div>,
                 )}
               />
-              <Route path="/traer-sii" element={soloAdmin(<TraerSii />)} />
+              <Route
+                path="/traer-sii"
+                element={con(['administracion:modificar', 'finanzas:sensible'], <TraerSii />)}
+              />
               <Route
                 path="/emisores/nuevo"
-                element={soloAdmin(
+                element={con(
+                  ['administracion:crear'],
                   <NuevoEmisor
                     alCrear={(e) => {
                       contexto.elegir(e.id);
@@ -390,11 +329,13 @@ function Aplicacion() {
                   />,
                 )}
               />
+              <Route path="/ayuda" element={<Ayuda />} />
+              <Route path="/componentes" element={<Componentes />} />
               <Route path="*" element={<Aviso tipo="info">Página no encontrada.</Aviso>} />
             </Routes>
-          </EmisorContexto.Provider>
-        )}
-      </main>
+          </LimiteError>
+        </EmisorContexto.Provider>
+      )}
       {cuenta && (
         <Cuenta
           emisores={emisores ?? []}
@@ -403,7 +344,7 @@ function Aplicacion() {
           alCerrar={() => setCuenta(false)}
         />
       )}
-    </div>
+    </Marco>
   );
 }
 

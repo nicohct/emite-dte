@@ -14,6 +14,7 @@ import { fechaChile } from '@emite-dte/dte-core';
 import { actorActual, exigirEmisor } from '../auth/contexto';
 import { auditar } from '../comun/auditoria';
 import { PrismaService } from '../comun/comun.module';
+import { escribirCsv, fechaCsv, numeroCsvSalida } from '../comun/csv';
 import { GastosService, gastoPublico } from '../gastos/gastos.service';
 import { costosDeCompra } from '../inventario/calculos';
 import { InventarioService } from '../inventario/inventario.service';
@@ -105,6 +106,44 @@ export class ImportacionesService {
       })),
       totalGastos: gastos.reduce((s, g) => s + Number(g.monto), 0),
     }));
+  }
+
+  /** Las carpetas del listado en CSV (`;`, UTF-8 con BOM): una fila por carpeta. */
+  async exportarCsv(filtro: FiltroImportaciones): Promise<Buffer> {
+    const carpetas = await this.listar(filtro);
+    const cabecera = [
+      'numero',
+      'nombre',
+      'estado',
+      'moneda',
+      'tipo_cambio',
+      'din_numero',
+      'din_fecha',
+      'din_iva',
+      'ordenes_compra',
+      'proveedores',
+      'total_gastos',
+      'cerrada_en',
+      'creada_en',
+    ];
+    return escribirCsv(
+      cabecera,
+      carpetas.map((c) => [
+        String(c.numero),
+        c.nombre ?? '',
+        c.estado,
+        c.moneda,
+        numeroCsvSalida(c.tipoCambio),
+        c.dinNumero ?? '',
+        fechaCsv(c.dinFecha),
+        numeroCsvSalida(c.dinIva),
+        c.ordenes.map((o) => o.numero).join(','),
+        [...new Set(c.ordenes.map((o) => o.proveedor))].join(', '),
+        numeroCsvSalida(c.totalGastos),
+        c.cerradaEn ? c.cerradaEn.toISOString() : '',
+        c.createdAt.toISOString(),
+      ]),
+    );
   }
 
   async crear(datos: DatosImportacion) {

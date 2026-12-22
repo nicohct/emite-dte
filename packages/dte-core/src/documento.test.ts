@@ -253,3 +253,41 @@ describe('transporte (Res. Ex. SII 144/2026)', () => {
     ).toContain('El tipo 61 no lleva datos de transporte (sólo 33, 34 y 52)');
   });
 });
+
+describe('códigos de la línea', () => {
+  const xmlDe = (items: Parameters<typeof facturaPrueba>[0]['items']) =>
+    JSON.stringify(construirDatosSii(facturaPrueba({ items })));
+
+  it('el código interno va como INT1 y el código de barras como segundo CdgItem', () => {
+    const datos = construirDatosSii(
+      facturaPrueba({
+        items: [
+          {
+            nombre: 'Fregadora',
+            codigo: 'LIK-M2',
+            codigoBarras: '4006381333931',
+            cantidad: 1,
+            precioUnitario: 1000,
+          },
+        ],
+      }),
+    ) as unknown as { datos: { Detalle: Array<{ CdgItem: unknown }> } };
+    expect(JSON.stringify(datos)).toContain(
+      '"CdgItem":[{"TpoCodigo":"INT1","VlrCodigo":"LIK-M2"},{"TpoCodigo":"EAN13","VlrCodigo":"4006381333931"}]',
+    );
+  });
+
+  it('un código de barras inválido no va al SII', () => {
+    expect(
+      xmlDe([
+        {
+          nombre: 'X',
+          codigo: 'X1',
+          codigoBarras: '4006381333932',
+          cantidad: 1,
+          precioUnitario: 1,
+        },
+      ]),
+    ).not.toContain('EAN13');
+  });
+});

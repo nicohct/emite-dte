@@ -272,7 +272,7 @@ queda bajo lo real. Una plantilla HTML propia y un editor de arrastrar y soltar 
 3. Cotizaciones básicas en el núcleo, no tributarias, con conversión a DTE; las de un sistema
    externo entran por la API con `origen` e `idExterno` (ADR-023). Órdenes de compra en ADR-026.
 4. Contabilidad simplificada: ingresos y egresos, cobros y pagos, gastos sin DTE, caja, resultado
-   e IVA del mes. Sin plan de cuentas, asientos ni contabilidad general.
+   e IVA del mes. La contabilidad con plan de cuentas y asientos está en ADR-034.
 
 **Consecuencias:** El IVA calculado es una estimación: la declaración se hace en sii.cl.
 
@@ -543,3 +543,62 @@ sistemas. Hay hasta un minuto de retraso entre un cambio y su réplica.
 **Consecuencias:** Cada sobre procesado cuesta a lo más una consulta adicional por documento. El
 motivo de un rechazo llega sólo por correo: la casilla de contacto registrada en el SII debe ser
 una que se lea.
+
+## ADR-033 · Permisos por área y acción, por usuario y empresa
+
+**Decisión:**
+
+- Matriz de siete áreas (ventas, compras, inventario, finanzas, contabilidad, configuración,
+  administración) por cuatro acciones: ver, crear, modificar y **sensible**, esta última para lo
+  que no se puede deshacer ante el SII o mueve plata (emitir, anular, aceptar o reclamar, registrar
+  pagos, cerrar período, pedir o anular folios). Fuente única: `packages/shared/src/permisos.ts`.
+- Un rol es una lista de permisos «área:acción» o `todo`. Roles base: Administrador, Emisor,
+  Consulta, Vendedor, Bodega y Contador; no se editan y el administrador arma roles propios.
+- Por omisión un usuario ve todas las empresas; si se le asignan algunas (`usuarios_emisores`),
+  sólo ve esas.
+- Cada ruta declara su permiso con `@Permiso`. Las API keys llevan permisos de la matriz, nunca
+  más que quien las crea.
+- Nadie escala: sólo un Administrador crea o modifica Administradores, nadie entrega permisos o
+  empresas que no tiene ni cambia su propio rol (`auth/escalada.ts`).
+
+**Consecuencias:** Cada petición con sesión lee el rol y las empresas del usuario junto con la
+sesión. Un rol propio nunca es `todo` y no se borra mientras tenga usuarios.
+
+## ADR-034 · Contabilidad con plan de cuentas y asientos automáticos
+
+**Decisión:**
+
+- Plan de cuentas por empresa a partir de uno base para pymes (activo, pasivo, patrimonio,
+  ingresos y gastos), con cuentas de sistema para caja, bancos, clientes, proveedores, IVA, ventas
+  y compras. Es editable; las cuentas de sistema no se borran.
+- Asientos automáticos con una regla por tipo de movimiento (venta, compra, cobro, pago, gasto sin
+  DTE y traspaso). Contabilizar es idempotente: cada asiento automático se identifica por su
+  origen y se rehace o anula si el origen cambia.
+- El asiento manual pide el permiso `contabilidad:sensible`, debe cuadrar y no va sobre cuentas no
+  imputables.
+- Informes: libro diario, libro mayor, balance de 8 columnas y estado de resultados, con
+  exportación a Excel.
+- Fuera del alcance: remuneraciones, corrección monetaria, renta líquida y F22, y activo fijo con
+  depreciación tributaria.
+
+**Consecuencias:** Un asiento automático no se edita a mano: se corrige el origen y se vuelve a
+contabilizar.
+
+## ADR-035 · Plan de cuentas con núcleo legal (código SII) y capa simple
+
+**Decisión:**
+
+- Cada cuenta del plan base lleva su código del clasificador de las DJ 1847 y 1926
+  (`contabilidad/clasificador.ts`) y, si es de resultado, su código de concepto. La empresa cambia
+  el nombre visible, no el código ni la clase. Una subcuenta propia hereda los códigos de su
+  cuenta madre.
+- Una cuenta nueva va bajo una madre de la misma clase y sólo el último nivel recibe asientos.
+- El plan base tiene número de versión: una versión nueva agrega cuentas y corrige códigos SII sin
+  tocar nombres visibles, subcuentas propias ni asientos.
+- Un modo simple muestra categorías y grupos sin códigos; un modo contador muestra el árbol
+  completo. El régimen tributario de la empresa indica si presenta la DJ 1847.
+- El reporte de la DJ 1847 sale del balance de 8 columnas agrupado por código SII, con aviso de
+  las cuentas con movimientos sin código.
+
+**Consecuencias:** El sistema prepara el reporte; la declaración la presenta la empresa en el SII.
+El clasificador viene del anexo 1 de la Res. Ex. 101/2017, la única versión completa publicada.

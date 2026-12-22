@@ -27,6 +27,15 @@
   "pnpm": {
     "neverBuiltDependencies": [
       "@scarf/scarf"
-    ]
+    ],
+    "overrides": {
+      "body-parser@<1.20.9": "^1.20.9",
+      "qs@<6.16.1": "^6.17.2",
+      "multer@<2.5.0": "^2.5.0",
+      "node-forge@<1.4.5": "^1.4.5",
+      "linkify-it@<5.0.2": "^5.0.4",
+      "nodemailer@<10.0.10": "^10.6.10",
+      "ip-address@<10.7.4": "^10.7.8"
+    }
   }
 }

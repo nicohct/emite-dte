@@ -13,12 +13,13 @@ import {
   StreamableFile,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import { Alcance } from '../auth/decoradores';
+import { Alcance, Permiso } from '../auth/decoradores';
 import { esquemaPaginacion } from '../comun/paginacion';
 import { validar } from '../comun/validacion';
 import { DocumentosProvider } from '../documentos/documentos.provider';
 import {
   esquemaCorreoOrdenCompra,
+  esquemaDesdeRecibido,
   esquemaEdicionOrdenCompra,
   esquemaEstadoOrdenCompra,
   esquemaFiltroOrdenesCompra,
@@ -37,6 +38,7 @@ export class OrdenesCompraController {
 
   /** `?emisorId=&estado=a,b&proveedor_id=&moneda=&q=&desde=&hasta=&orden=&direccion=&limit=&cursor=` */
   @Get()
+  @Permiso('compras:ver')
   @Alcance('dte:leer')
   listar(@Query() query: Record<string, string>) {
     return this.ordenes.listar(
@@ -47,6 +49,7 @@ export class OrdenesCompraController {
 
   /** CSV de lo filtrado, con los mismos parámetros que el listado. */
   @Get('exportar')
+  @Permiso('compras:ver')
   @Alcance('dte:leer')
   async exportar(
     @Query() query: Record<string, string>,
@@ -61,18 +64,33 @@ export class OrdenesCompraController {
   }
 
   @Post()
+  @Permiso('compras:crear')
   @Alcance('dte:emitir')
   crear(@Body() cuerpo: unknown) {
     return this.ordenes.crear(validar(esquemaOrdenCompra, cuerpo));
   }
 
+  /**
+   * `{ recibidoId, simular?, recibir?, fecha?, lineas? }`: orden de compra desde una factura
+   * recibida sin orden previa (con `simular`, sólo la propuesta).
+   */
+  @Post('desde-recibido')
+  @Permiso('compras:crear')
+  @HttpCode(200)
+  @Alcance('dte:emitir')
+  desdeRecibido(@Body() cuerpo: unknown) {
+    return this.ordenes.desdeRecibido(validar(esquemaDesdeRecibido, cuerpo));
+  }
+
   @Get(':id')
+  @Permiso('compras:ver')
   @Alcance('dte:leer')
   obtener(@Param('id') id: string) {
     return this.ordenes.detalle(id);
   }
 
   @Patch(':id')
+  @Permiso('compras:modificar')
   @Alcance('dte:emitir')
   editar(@Param('id') id: string, @Body() cuerpo: unknown) {
     return this.ordenes.editar(id, validar(esquemaEdicionOrdenCompra, cuerpo));
@@ -80,6 +98,7 @@ export class OrdenesCompraController {
 
   /** `{ estado, nota? }`: enviada, confirmada, cerrada, anulada o de vuelta a borrador. */
   @Post(':id/estado')
+  @Permiso('compras:modificar')
   @HttpCode(200)
   @Alcance('dte:emitir')
   estado(@Param('id') id: string, @Body() cuerpo: unknown) {
@@ -87,6 +106,7 @@ export class OrdenesCompraController {
   }
 
   @Post(':id/duplicar')
+  @Permiso('compras:crear')
   @Alcance('dte:emitir')
   duplicar(@Param('id') id: string) {
     return this.ordenes.duplicar(id);
@@ -94,12 +114,14 @@ export class OrdenesCompraController {
 
   /** `{ fecha?, lineas?, nota? }`: registra mercadería recibida (sin `lineas`, todo lo pendiente). */
   @Post(':id/recepciones')
+  @Permiso('compras:modificar')
   @Alcance('dte:emitir')
   recibir(@Param('id') id: string, @Body() cuerpo: unknown) {
     return this.ordenes.recibir(id, validar(esquemaRecepcion, cuerpo ?? {}));
   }
 
   @Delete(':id/recepciones/:recepcionId')
+  @Permiso('compras:modificar')
   @Alcance('dte:emitir')
   deshacerRecepcion(@Param('id') id: string, @Param('recepcionId') recepcionId: string) {
     return this.ordenes.deshacerRecepcion(id, recepcionId);
@@ -107,6 +129,7 @@ export class OrdenesCompraController {
 
   /** `{ recibidoId }`: vincula una factura del proveedor que está en Recibidos. */
   @Post(':id/recibidos')
+  @Permiso('compras:modificar')
   @HttpCode(200)
   @Alcance('dte:emitir')
   vincular(@Param('id') id: string, @Body() cuerpo: unknown) {
@@ -114,6 +137,7 @@ export class OrdenesCompraController {
   }
 
   @Delete(':id/recibidos/:recibidoId')
+  @Permiso('compras:modificar')
   @Alcance('dte:emitir')
   desvincular(@Param('id') id: string, @Param('recibidoId') recibidoId: string) {
     return this.ordenes.desvincularRecibido(id, recibidoId);
@@ -121,6 +145,7 @@ export class OrdenesCompraController {
 
   /** Encola el envío del PDF al proveedor o a `{ para: [...] }`. */
   @Post(':id/enviar-correo')
+  @Permiso('compras:modificar')
   @HttpCode(202)
   @Alcance('dte:emitir')
   async enviarCorreo(@Param('id') id: string, @Body() cuerpo: unknown) {
@@ -130,6 +155,7 @@ export class OrdenesCompraController {
   }
 
   @Get(':id/html')
+  @Permiso('compras:ver')
   @Alcance('dte:leer')
   @Header('Content-Type', 'text/html; charset=utf-8')
   @Header('Cache-Control', 'no-store, no-transform')
@@ -139,6 +165,7 @@ export class OrdenesCompraController {
   }
 
   @Get(':id/pdf')
+  @Permiso('compras:ver')
   @Alcance('dte:leer')
   async pdf(@Param('id') id: string) {
     const o = await this.ordenes.obtener(id);

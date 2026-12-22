@@ -62,9 +62,15 @@ interface FilaPendiente {
 
 export async function listarPendientes(
   prisma: PrismaClient,
-  emisorId?: string,
+  /** Un emisor, varios (usuario limitado a algunas empresas) o, sin valor, todos. */
+  emisorId?: string | readonly string[],
 ): Promise<Pendiente[]> {
-  const filtroEmisor = emisorId ? Prisma.sql`AND d.emisor_id = ${emisorId}::uuid` : Prisma.empty;
+  const filtroEmisor =
+    typeof emisorId === 'string'
+      ? Prisma.sql`AND d.emisor_id = ${emisorId}::uuid`
+      : emisorId
+        ? Prisma.sql`AND d.emisor_id = ANY(${[...emisorId]}::uuid[])`
+        : Prisma.empty;
   const filas = await prisma.$queryRaw<FilaPendiente[]>`
     SELECT d.id AS dte_id, d.emisor_id, d.ambiente::text AS ambiente, d.tipo_dte, d.folio,
       d.fecha_emision, d.estado::text AS estado, d.receptor_snapshot->>'razonSocial' AS receptor,

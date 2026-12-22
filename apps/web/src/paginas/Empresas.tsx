@@ -1,11 +1,15 @@
 import { formatearRut, validarRut } from '@emite-dte/shared';
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Eye, FilePlus2, Pencil, Users } from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { get, mensajeDeError, patch, post } from '../api';
 import { Aviso, Campo, Cargando, ImportadorCsv, Modal } from '../componentes';
 import { rut } from '../formato';
 import { useCarga, useDiferido, useEmisor, useSesion } from '../hooks';
-import { Th } from '../listados';
+import { Boton } from '../ui/boton';
+import { Entrada } from '../ui/campo';
+import { TablaDatos, type ColumnaTabla } from '../ui/tabla-datos';
+import { EstadoVacio } from '../ui/vacio';
 import type {
   Contacto,
   CorreoDte,
@@ -24,6 +28,57 @@ async function esperarTarea(id: string): Promise<TareaSii> {
     if (t.estado === 'completada' || t.estado === 'error') return t;
   }
 }
+
+const columnasEmpresas: ColumnaTabla<Empresa>[] = [
+  {
+    clave: 'razon_social',
+    titulo: 'Razón social',
+    orden: 'razon_social',
+    principal: true,
+    celda: (e) =>
+      e.esCliente ? (
+        <Link
+          to={`/clientes/${e.id}`}
+          className="text-primary hover:underline"
+          onClick={(ev) => ev.stopPropagation()}
+        >
+          {e.razonSocial}
+        </Link>
+      ) : (
+        e.razonSocial
+      ),
+  },
+  {
+    clave: 'rut',
+    titulo: 'RUT',
+    orden: 'rut',
+    className: 'font-mono whitespace-nowrap',
+    celda: (e) => (e.rut ? rut(e.rut) : e.idExtranjero),
+  },
+  { clave: 'giro', titulo: 'Giro', className: 'text-muted-foreground', celda: (e) => e.giro },
+  { clave: 'comuna', titulo: 'Comuna', celda: (e) => e.direcciones[0]?.comuna },
+  {
+    clave: 'correo',
+    titulo: 'Correo DTE',
+    celda: (e) =>
+      e.correosDte
+        .filter((c) => c.activo)
+        .map((c) => c.email)
+        .join(', '),
+  },
+  {
+    clave: 'pago',
+    titulo: 'Pago',
+    celda: (e) => (e.condicionPago === 'credito' ? `${e.diasCredito} días` : 'Contado'),
+  },
+  {
+    clave: 'tipo',
+    titulo: 'Tipo',
+    celda: (e) =>
+      [e.esCliente && 'cliente', e.esProveedor && 'proveedor'].filter(Boolean).join(', ') +
+      (e.tipoCliente === 'consumidor_final' ? ' · consumidor final' : ''),
+  },
+];
 
 /**
  * Consulta en el SII la casilla de intercambio del cliente y la agrega a sus correos DTE (origen
@@ -77,7 +132,10 @@ function CasillaSii({
 
 export function Empresas() {
   const { emisor } = useEmisor();
-  const escribe = useSesion().puede('catalogo:escribir');
+  const { tiene } = useSesion();
+  const escribe = tiene('ventas:crear', 'compras:crear');
+  const emite = tiene('ventas:crear');
+  const navegar = useNavigate();
   const [q, setQ] = useState('');
   const [inactivos, setInactivos] = useState(false);
   const [editando, setEditando] = useState<Empresa | 'nueva' | null>(null);
@@ -87,9 +145,39 @@ export function Empresas() {
   const [orden, setOrden] = useState('razon_social');
   const [direccion, setDireccion] = useState<'asc' | 'desc'>('asc');
   const diferido = useDiferido(q);
+  // El menú abre «Clientes» (sin tipo) y «Proveedores» (?tipo=proveedores); ?tipo=todas, ambos.
+  const [params, setParams] = useSearchParams();
+  // «+ Nuevo» y la paleta abren la ficha vacía con ?nuevo=1.
+  useEffect(() => {
+    if (params.get('nuevo') !== '1') return;
+    if (escribe) setEditando('nueva');
+    const n = new URLSearchParams(params);
+    n.delete('nuevo');
+    setParams(n, { replace: true });
+  }, [params]);
+  const tipo =
+    params.get('tipo') === 'proveedores'
+      ? 'proveedores'
+      : params.get('tipo') === 'todas'
+        ? 'todas'
+        : 'clientes';
   const consulta =
     `/empresas?emisorId=${emisor.id}&limit=50&activo=${inactivos ? 'todos' : 'true'}` +
     `&orden=${orden}&direccion=${direccion}` +
+    (tipo === 'clientes'
+      ? '&es_cliente=true'
+      : tipo === 'proveedores'
+        ? '&es_proveedor=true'
+        : '') +
+    (diferido ? `&q=${encodeURIComponent(diferido)}` : '');
+  // Lo mismo que se ve, sin paginación ni orden: el CSV sale por razón social.
+  const filtrosExportar =
+    `emisorId=${emisor.id}&activo=${inactivos ? 'todos' : 'true'}` +
+    (tipo === 'clientes'
+      ? '&es_cliente=true'
+      : tipo === 'proveedores'
+        ? '&es_proveedor=true'
+        : '') +
     (diferido ? `&q=${encodeURIComponent(diferido)}` : '');
   const lista = useCarga(async () => {
     const p = await get<Pagina<Empresa>>(consulta);
@@ -116,103 +204,120 @@ export function Empresas() {
   return (
     <div className="pila ancha">
       <div className="titulo">
-        <h1>Clientes y proveedores</h1>
-        {escribe && (
-          <div className="acciones">
-            <button onClick={() => setImportar(true)}>Importar CSV</button>
-            <button className="primario" onClick={() => setEditando('nueva')}>
-              Nueva empresa
-            </button>
-          </div>
-        )}
-      </div>
-      <div className="fila">
-        <input
-          type="search"
-          className="crece"
-          placeholder="Buscar por razón social o RUT…"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-        />
-        <label className="interruptor">
-          <input
-            type="checkbox"
-            checked={inactivos}
-            onChange={(e) => setInactivos(e.target.checked)}
-          />
-          Incluir inactivas
-        </label>
+        <h1>
+          {tipo === 'clientes'
+            ? 'Clientes'
+            : tipo === 'proveedores'
+              ? 'Proveedores'
+              : 'Clientes y proveedores'}
+        </h1>
+        <Link to={tipo === 'todas' ? '/clientes' : '/clientes?tipo=todas'} className="tenue">
+          {tipo === 'todas' ? 'Sólo clientes' : 'Ver clientes y proveedores'}
+        </Link>
+        <div className="acciones">
+          <a
+            className="boton"
+            href={`/api/v1/empresas/exportar?${filtrosExportar}`}
+            download="empresas.csv"
+          >
+            Exportar CSV
+          </a>
+          {escribe && (
+            <>
+              <button onClick={() => setImportar(true)}>Importar CSV</button>
+              <button className="primario" onClick={() => setEditando('nueva')}>
+                Nueva empresa
+              </button>
+            </>
+          )}
+        </div>
       </div>
       <Aviso>{lista.error}</Aviso>
       {lista.cargando && !lista.datos && <Cargando />}
-      <div className="tabla-desplazable">
-        <table>
-          <thead>
-            <tr>
-              <Th
-                columna={{ clave: 'rut', titulo: 'RUT', orden: 'rut' }}
-                orden={orden}
-                direccion={direccion}
-                alOrdenar={ordenarPor}
+      <TablaDatos
+        clave="empresas"
+        columnas={columnasEmpresas}
+        filas={filas}
+        idDe={(e) => e.id}
+        etiquetaDe={(e) => e.razonSocial}
+        orden={orden}
+        direccion={direccion}
+        alOrdenar={ordenarPor}
+        alAbrirFila={escribe ? (e) => setEditando(e) : undefined}
+        claseFila={(e) => (e.activo ? undefined : 'text-muted-foreground line-through')}
+        accionesFila={(e) => [
+          ...(e.esCliente
+            ? [{ texto: 'Ver ficha', icono: Eye, alElegir: () => navegar(`/clientes/${e.id}`) }]
+            : []),
+          ...(escribe ? [{ texto: 'Editar', icono: Pencil, alElegir: () => setEditando(e) }] : []),
+          ...(e.esCliente && emite
+            ? [
+                {
+                  texto: 'Emitir documento',
+                  icono: FilePlus2,
+                  alElegir: () => navegar(`/emitir?receptor=${e.id}`),
+                },
+              ]
+            : []),
+        ]}
+        cargando={lista.cargando}
+        filtros={
+          <>
+            <Entrada
+              type="search"
+              className="max-w-sm"
+              aria-label="Buscar"
+              placeholder="Buscar por razón social o RUT…"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+            <select
+              aria-label="Tipo"
+              className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+              value={tipo}
+              onChange={(e) => {
+                const n = new URLSearchParams(params);
+                if (e.target.value === 'clientes') n.delete('tipo');
+                else n.set('tipo', e.target.value);
+                setParams(n, { replace: true });
+              }}
+            >
+              <option value="clientes">Clientes</option>
+              <option value="proveedores">Proveedores</option>
+              <option value="todas">Clientes y proveedores</option>
+            </select>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-4 accent-primary"
+                checked={inactivos}
+                onChange={(e) => setInactivos(e.target.checked)}
               />
-              <Th
-                columna={{ clave: 'razon_social', titulo: 'Razón social', orden: 'razon_social' }}
-                orden={orden}
-                direccion={direccion}
-                alOrdenar={ordenarPor}
-              />
-              <th>Giro</th>
-              <th>Comuna</th>
-              <th>Correo DTE</th>
-              <th>Pago</th>
-              <th>Tipo</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filas.map((e) => (
-              <tr
-                key={e.id}
-                className={`${escribe ? 'clicable' : ''} ${e.activo ? '' : 'inactiva'}`}
-                onClick={escribe ? () => setEditando(e) : undefined}
-              >
-                <td className="mono">{e.rut ? rut(e.rut) : e.idExtranjero}</td>
-                <td>
-                  {e.esCliente ? (
-                    <Link to={`/clientes/${e.id}`} onClick={(ev) => ev.stopPropagation()}>
-                      {e.razonSocial}
-                    </Link>
-                  ) : (
-                    e.razonSocial
-                  )}
-                </td>
-                <td className="tenue">{e.giro}</td>
-                <td>{e.direcciones[0]?.comuna}</td>
-                <td>
-                  {e.correosDte
-                    .filter((c) => c.activo)
-                    .map((c) => c.email)
-                    .join(', ')}
-                </td>
-                <td>{e.condicionPago === 'credito' ? `${e.diasCredito} días` : 'Contado'}</td>
-                <td>
-                  {[e.esCliente && 'cliente', e.esProveedor && 'proveedor']
-                    .filter(Boolean)
-                    .join(', ')}
-                  {e.tipoCliente === 'consumidor_final' && ' · consumidor final'}
-                </td>
-              </tr>
-            ))}
-            {lista.datos && filas.length === 0 && (
-              <tr>
-                <td colSpan={7} className="tenue">
-                  Sin empresas{q ? ' que coincidan' : ''}.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-      {cursor && <button onClick={() => void cargarMas()}>Cargar más</button>}
+              Incluir inactivas
+            </label>
+          </>
+        }
+        vacio={
+          lista.datos && (
+            <EstadoVacio
+              icono={Users}
+              titulo={q ? 'Sin empresas que coincidan' : 'Aún no hay empresas'}
+              descripcion={
+                q
+                  ? 'Pruebe con otra parte del nombre o el RUT.'
+                  : 'Cree una o impórtelas desde un CSV.'
+              }
+            />
+          )
+        }
+        pie={
+          cursor && (
+            <Boton className="justify-self-start" onClick={() => void cargarMas()}>
+              Cargar más
+            </Boton>
+          )
+        }
+      />
 
       {editando && (
         <Modal
@@ -316,14 +421,24 @@ const NOMBRE_CAMPO: Record<string, string> = {
  * Ficha de empresa (crear o editar). Se usa también desde la emisión para crear un cliente y desde
  * la orden de compra para crear un proveedor (`comoProveedor`).
  */
+/** «76.000.000-K» va al RUT; cualquier otro texto, a la razón social. */
+function datosIniciales(inicial: string | undefined): Partial<DatosForm> {
+  const t = inicial?.trim();
+  if (!t) return {};
+  return validarRut(t) ? { rut: formatearRut(t) } : { razonSocial: t };
+}
+
 export function FormEmpresa({
   empresa,
   alGuardar,
   comoProveedor = false,
+  inicial,
 }: {
   empresa?: Empresa;
   alGuardar: (e: Empresa) => void;
   comoProveedor?: boolean;
+  /** Lo escrito en un buscador que no encontró nada: un RUT válido o una razón social. */
+  inicial?: string;
 }) {
   const { emisor } = useEmisor();
   const [d, setD] = useState<DatosForm>(() =>
@@ -341,7 +456,7 @@ export function FormEmpresa({
           })),
           notas: empresa.notas ?? '',
         }
-      : vacia(comoProveedor),
+      : { ...vacia(comoProveedor), ...datosIniciales(inicial) },
   );
   const [error, setError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);

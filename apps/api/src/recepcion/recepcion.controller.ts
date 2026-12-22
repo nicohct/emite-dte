@@ -4,6 +4,7 @@ import {
   Get,
   HttpCode,
   Param,
+  Patch,
   Post,
   Query,
   Res,
@@ -11,9 +12,10 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { Alcance } from '../auth/decoradores';
+import { Alcance, Permiso } from '../auth/decoradores';
 import { esquemaPaginacion } from '../comun/paginacion';
 import { validar } from '../comun/validacion';
+import { esquemaVencimientoRecibido } from '../pagos/pagos.schemas';
 import {
   RecepcionService,
   esquemaFiltroRecibidos,
@@ -33,6 +35,7 @@ export class RecepcionController {
 
   /** `?emisorId=&estado=vigentes|pendiente|aceptado|reclamado&tipo=&origen=&q=&desde=&hasta=&periodo=&monto_min=&monto_max=&orden=&direccion=&limit=&cursor=` */
   @Get()
+  @Permiso('compras:ver')
   @Alcance('dte:leer')
   listar(@Query() query: Record<string, string>) {
     return this.recepcion.listar(
@@ -43,6 +46,7 @@ export class RecepcionController {
 
   /** Totales de lo filtrado (las notas de crédito restan) y cuántos recibidos faltan por completar. */
   @Get('resumen')
+  @Permiso('compras:ver')
   @Alcance('dte:leer')
   resumen(@Query() query: Record<string, string>) {
     return this.recepcion.resumen(validar(esquemaFiltroRecibidos, query));
@@ -50,6 +54,7 @@ export class RecepcionController {
 
   /** CSV de lo filtrado, con los mismos parámetros que el listado. */
   @Get('exportar')
+  @Permiso('compras:ver')
   @Alcance('dte:leer')
   async exportar(
     @Query() query: Record<string, string>,
@@ -65,6 +70,7 @@ export class RecepcionController {
 
   /** `{ emisorId?, limite? }`: extrae líneas, referencias e impuestos de los recibidos antiguos. */
   @Post('completar-lineas')
+  @Permiso('administracion:modificar')
   @HttpCode(200)
   completarLineas(@Body() cuerpo: unknown) {
     const datos = validar(esquemaCompletar, cuerpo ?? {});
@@ -73,6 +79,7 @@ export class RecepcionController {
 
   /** Detalle con líneas, referencias e impuestos adicionales del XML. */
   @Get(':id')
+  @Permiso('compras:ver')
   @Alcance('dte:leer')
   obtener(@Param('id') id: string) {
     return this.recepcion.obtener(id);
@@ -80,6 +87,7 @@ export class RecepcionController {
 
   /** `?acuse=1`: el acuse de recibo que se devolvió al emisor. */
   @Get(':id/xml')
+  @Permiso('compras:ver')
   @Alcance('dte:leer')
   async xml(
     @Param('id') id: string,
@@ -99,8 +107,17 @@ export class RecepcionController {
     });
   }
 
+  /** `{ fechaVencimiento?, categoriaGasto? }`: cuándo se paga al proveedor y cómo se clasifica. */
+  @Patch(':id/vencimiento')
+  @Permiso('compras:modificar')
+  @Alcance('dte:emitir')
+  vencimiento(@Param('id') id: string, @Body() cuerpo: unknown) {
+    return this.recepcion.vencimiento(id, validar(esquemaVencimientoRecibido, cuerpo));
+  }
+
   /** `{ estado: aceptado|reclamado|pendiente, nota? }`: registra la decisión comercial. */
   @Post(':id/registrar')
+  @Permiso('compras:modificar')
   @Alcance('dte:emitir')
   registrar(@Param('id') id: string, @Body() cuerpo: unknown) {
     return this.recepcion.registrar(id, validar(esquemaRegistroRecibido, cuerpo));
@@ -108,6 +125,7 @@ export class RecepcionController {
 
   /** `{ accion: ACD|ERM|RCD|RFP|RFT, nota? }`: acepta o reclama ante el SII (definitivo). */
   @Post(':id/sii')
+  @Permiso('compras:sensible')
   @HttpCode(200)
   @Alcance('dte:emitir')
   tramitarEnSii(@Param('id') id: string, @Body() cuerpo: unknown) {
@@ -116,6 +134,7 @@ export class RecepcionController {
 
   /** Trae del SII los eventos de aceptación o reclamo del documento. */
   @Post(':id/sii/consultar')
+  @Permiso('compras:ver')
   @HttpCode(200)
   @Alcance('dte:leer')
   consultarSii(@Param('id') id: string) {

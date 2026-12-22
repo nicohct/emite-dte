@@ -31,7 +31,7 @@ export interface EnvioPendiente {
 /** Contingencia: documentos sin respuesta final del SII (docs/procedimientos.md). */
 export function EnviosPendientes() {
   const { emisor } = useEmisor();
-  const { puede } = useSesion();
+  const { tiene } = useSesion();
   const lista = useCarga(
     () => get<EnvioPendiente[]>(`/envios-sii/pendientes?emisorId=${emisor.id}`),
     [emisor.id],
@@ -128,7 +128,7 @@ export function EnviosPendientes() {
                   <td>{p.intentos}</td>
                   <td className="tenue">{p.ultimoError?.slice(0, 160) ?? '—'}</td>
                   <td>
-                    {puede('dte:emitir') && (
+                    {tiene('ventas:sensible') && (
                       <button disabled={ocupado === p.dteId} onClick={() => void actuar(p)}>
                         {p.envioEstado === 'enviado' && p.trackId
                           ? 'Consultar estado'

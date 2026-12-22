@@ -10,6 +10,7 @@ import type { ResultadoTotales, TipoDte } from '@emite-dte/shared';
 import { actorActual, exigirEmisor } from '../auth/contexto';
 import { auditar } from '../comun/auditoria';
 import { ColaService, PrismaService } from '../comun/comun.module';
+import { escribirCsv, fechaCsv, numeroCsvSalida } from '../comun/csv';
 import { argsPagina, pagina, type Pagina, type Paginacion } from '../comun/paginacion';
 import type { DatosDte } from '../dtes/dtes.schemas';
 import { DtesService } from '../dtes/dtes.service';
@@ -153,7 +154,85 @@ export class CotizacionesService {
 
   async listar(filtro: FiltroCotizaciones, paginacion: Paginacion) {
     exigirEmisor(filtro.emisorId);
-    const where: Prisma.CotizacionWhereInput = {
+    const filas = await this.prisma.cliente.cotizacion.findMany({
+      where: this.condicion(filtro),
+      select: COLUMNAS_LISTADO,
+      orderBy: this.orden(filtro),
+      ...argsPagina(paginacion),
+    });
+    const resultado = pagina(filas, paginacion);
+    return {
+      ...resultado,
+      data: resultado.data.map(({ _count, ...c }) => ({ ...c, documentos: _count.dtes })),
+    };
+  }
+
+  /** Las cotizaciones del filtro en CSV (`;`, UTF-8 con BOM), en el orden del listado. */
+  async exportarCsv(filtro: FiltroCotizaciones): Promise<Buffer> {
+    exigirEmisor(filtro.emisorId);
+    const filas = await this.prisma.cliente.cotizacion.findMany({
+      where: this.condicion(filtro),
+      select: COLUMNAS_LISTADO,
+      orderBy: this.orden(filtro),
+      take: 20_000,
+    });
+    const cabecera = [
+      'numero',
+      'numero_externo',
+      'fecha',
+      'valida_hasta',
+      'rut_cliente',
+      'cliente',
+      'neto',
+      'exento',
+      'iva',
+      'total',
+      'estado',
+      'oc_cliente',
+      'enviada_en',
+      'documentos',
+      'origen',
+    ];
+    return escribirCsv(
+      cabecera,
+      filas.map((c) => {
+        const r = c.receptorSnapshot as unknown as Receptor;
+        return [
+          String(c.numero),
+          c.numeroExterno ?? '',
+          fechaCsv(c.fechaEmision),
+          fechaCsv(c.vigenteHasta),
+          r.rut ?? '',
+          r.razonSocial ?? '',
+          numeroCsvSalida(c.montoNeto),
+          numeroCsvSalida(c.montoExento),
+          numeroCsvSalida(c.iva),
+          numeroCsvSalida(c.montoTotal),
+          c.estado,
+          c.ocNumero ?? '',
+          c.enviadaEn ? c.enviadaEn.toISOString() : '',
+          String(c._count.dtes),
+          c.origen === 'externa' ? (c.origenNombre ?? 'externa') : 'propia',
+        ];
+      }),
+    );
+  }
+
+  private orden(filtro: FiltroCotizaciones): Prisma.CotizacionOrderByWithRelationInput[] {
+    const direccion: Prisma.SortOrder = filtro.direccion;
+    const columnas: Record<FiltroCotizaciones['orden'], Prisma.CotizacionOrderByWithRelationInput> =
+      {
+        fecha: { fechaEmision: direccion },
+        numero: { numero: direccion },
+        total: { montoTotal: direccion },
+        cliente: { receptor: { razonSocial: direccion } },
+        vigencia: { vigenteHasta: direccion },
+      };
+    return [columnas[filtro.orden], { numero: 'desc' }, { id: 'asc' }];
+  }
+
+  private condicion(filtro: FiltroCotizaciones): Prisma.CotizacionWhereInput {
+    return {
       emisorId: filtro.emisorId,
       ...(filtro.estado
         ? { estado: { in: filtro.estado.split(',') as EstadoCotizacion[] } }
@@ -169,26 +248,6 @@ export class CotizacionesService {
           }
         : {}),
       ...(filtro.q ? filtroTexto(filtro.q) : {}),
-    };
-    const direccion: Prisma.SortOrder = filtro.direccion;
-    const columnas: Record<FiltroCotizaciones['orden'], Prisma.CotizacionOrderByWithRelationInput> =
-      {
-        fecha: { fechaEmision: direccion },
-        numero: { numero: direccion },
-        total: { montoTotal: direccion },
-        cliente: { receptor: { razonSocial: direccion } },
-        vigencia: { vigenteHasta: direccion },
-      };
-    const filas = await this.prisma.cliente.cotizacion.findMany({
-      where,
-      select: COLUMNAS_LISTADO,
-      orderBy: [columnas[filtro.orden], { numero: 'desc' }, { id: 'asc' }],
-      ...argsPagina(paginacion),
-    });
-    const resultado = pagina(filas, paginacion);
-    return {
-      ...resultado,
-      data: resultado.data.map(({ _count, ...c }) => ({ ...c, documentos: _count.dtes })),
     };
   }
 

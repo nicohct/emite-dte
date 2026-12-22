@@ -97,6 +97,8 @@ export interface FormDte {
   amparaTraslado: boolean;
   transporte: TransporteForm;
   observaciones: string;
+  /** Nota de crédito por devolución: lo devuelto vuelve al stock al emitirla. */
+  devolucionStock?: boolean;
 }
 
 let secuencia = 0;
@@ -294,6 +296,7 @@ export function cuerpoDte(
       : {}),
     ...(llevaTransporte(form) ? { transporte: cuerpoTransporte(form.transporte) } : {}),
     ...(form.observaciones.trim() ? { observaciones: form.observaciones.trim() } : {}),
+    ...(form.tipoDte === 61 && form.devolucionStock ? { devolucionStock: true } : {}),
   };
 }
 
@@ -345,6 +348,50 @@ function erroresTransporte(form: FormDte): string[] {
 /** Número para un campo de texto del formulario, con coma decimal (como lo escribe el usuario). */
 const texto = (n: number): string => String(n).replace('.', ',');
 
+/** Líneas del formulario copiadas de las de un documento (editar, duplicar, repetir, notas). */
+export function lineasDesdeItems(items: DteDetalle['items']): LineaForm[] {
+  return items.map((i) => ({
+    clave: nuevaClave(),
+    productoId: i.productoId ?? undefined,
+    codigo: i.codigo ?? '',
+    nombre: i.nombre,
+    descripcion: i.descripcion ?? '',
+    cantidad: texto(i.cantidad),
+    unidad: i.unidad ?? '',
+    precio: texto(i.precioUnitario),
+    descuentoPct: i.descuentoPct ? texto(i.descuentoPct) : '',
+    exento: i.exento,
+  }));
+}
+
+/**
+ * Copia de un documento como punto de partida de uno nuevo («Duplicar»): mismas líneas, cliente,
+ * dirección y descuento, con fecha de hoy, vencimiento según la condición de pago del cliente, sin
+ * observaciones y sin referencias (salvo en una nota, que no se emite sin la suya).
+ */
+export function formDuplicado(d: DteDetalle, cliente: Empresa | null, hoy: string): FormDte {
+  const base = formDesdeDte(d, cliente);
+  const esNota = d.tipoDte === 61 || d.tipoDte === 56;
+  const credito = cliente?.condicionPago === 'credito';
+  return {
+    ...base,
+    fechaEmision: hoy,
+    formaPago: cliente ? (credito ? 2 : 1) : base.formaPago,
+    fechaVencimiento:
+      cliente && credito && cliente.diasCredito > 0 ? sumarDiasIso(hoy, cliente.diasCredito) : '',
+    referencias: esNota ? base.referencias : [],
+    observaciones: '',
+    transporte: { ...base.transporte, fechaSalida: hoy, horaSalida: '', fechaLlegada: '' },
+  };
+}
+
+/** AAAA-MM-DD más n días, sin pasar por la zona horaria. */
+function sumarDiasIso(fecha: string, dias: number): string {
+  const [a, m, d] = fecha.split('-').map(Number);
+  const f = new Date(Date.UTC(a!, m! - 1, d! + dias));
+  return f.toISOString().slice(0, 10);
+}
+
 /**
  * Formulario desde un borrador guardado, para editarlo con la misma emisión guiada. La dirección se
  * elige entre las del cliente por coincidencia con la que quedó en el borrador.
@@ -362,18 +409,7 @@ export function formDesdeDte(d: DteDetalle, cliente: Empresa | null): FormDte {
     receptorRut: s.rut,
     direccionId: direccion?.id ?? '',
     contacto: s.contacto && s.contacto !== cliente?.contactos[0]?.nombre ? s.contacto : '',
-    lineas: d.items.map((i) => ({
-      clave: nuevaClave(),
-      productoId: i.productoId ?? undefined,
-      codigo: i.codigo ?? '',
-      nombre: i.nombre,
-      descripcion: i.descripcion ?? '',
-      cantidad: texto(i.cantidad),
-      unidad: i.unidad ?? '',
-      precio: texto(i.precioUnitario),
-      descuentoPct: i.descuentoPct ? texto(i.descuentoPct) : '',
-      exento: i.exento,
-    })),
+    lineas: lineasDesdeItems(d.items),
     referencias: d.referencias.map((r) => ({
       clave: nuevaClave(),
       tipoDocumento: r.tipoDocRef,
@@ -389,6 +425,7 @@ export function formDesdeDte(d: DteDetalle, cliente: Empresa | null): FormDte {
     amparaTraslado: d.tipoDte !== 52 && Boolean(d.transporte),
     transporte: { ...transporteVacio(), ...(d.transporte ?? {}) },
     observaciones: d.observaciones ?? '',
+    devolucionStock: d.devuelveStock ?? false,
   };
 }
 
@@ -406,6 +443,7 @@ export function cuerpoEdicion(form: FormDte): Record<string, unknown> {
     transporte: null,
     observaciones: null,
     referencias: [],
+    devolucionStock: false,
     ...cuerpo,
   };
 }

@@ -4,6 +4,9 @@ import { Aviso, Campo } from '../componentes';
 import { fecha, rut } from '../formato';
 import { useDiferido, useEmisor, useSesion } from '../hooks';
 import type { Emisor } from '../tipos';
+import { Boton } from '../ui/boton';
+import { CabeceraPagina } from '../ui/cabecera';
+import { Tarjeta, TarjetaCabecera, TarjetaContenido, TarjetaTitulo } from '../ui/tarjeta';
 
 interface Datos {
   razonSocial: string;
@@ -18,6 +21,8 @@ interface Datos {
   fechaResolucion: string;
   casillaIntercambio: string;
   oficinaSii: string;
+  condicionesCotizacion: string;
+  vigenciaCotizacionDias: string;
 }
 
 /** Para comparar unidades y comunas escritas con o sin tildes y mayúsculas. */
@@ -69,6 +74,8 @@ function desdeEmisor(e: Emisor): Datos {
     fechaResolucion: e.fechaResolucion?.slice(0, 10) ?? '',
     casillaIntercambio: e.casillaIntercambio ?? '',
     oficinaSii: e.oficinaSii ?? '',
+    condicionesCotizacion: e.condicionesCotizacion ?? '',
+    vigenciaCotizacionDias: e.vigenciaCotizacionDias ? String(e.vigenciaCotizacionDias) : '',
   };
 }
 
@@ -78,7 +85,7 @@ function desdeEmisor(e: Emisor): Datos {
  */
 export function DatosEmisor({ alGuardar }: { alGuardar: () => void }) {
   const { emisor } = useEmisor();
-  const admin = useSesion().puede('admin');
+  const admin = useSesion().tiene('configuracion:modificar');
   const [datos, setDatos] = useState<Datos>(() => desdeEmisor(emisor));
   const version = `${emisor.id}|${emisor.updatedAt}`;
   const [base, setBase] = useState(version);
@@ -100,16 +107,21 @@ export function DatosEmisor({ alGuardar }: { alGuardar: () => void }) {
     .split(/[\s,;]+/)
     .filter(Boolean)
     .map(Number);
+  const vigencia = datos.vigenciaCotizacionDias.trim()
+    ? Number(datos.vigenciaCotizacionDias)
+    : null;
   const problema =
-    actecos.length === 0 ||
-    actecos.length > 4 ||
-    actecos.some((n) => !Number.isInteger(n) || n <= 0)
-      ? 'Entre 1 y 4 códigos de actividad, numéricos'
-      : ['razonSocial', 'giro', 'direccion', 'comuna', 'ciudad'].some(
-            (k) => !datos[k as keyof Datos].trim(),
-          )
-        ? 'Razón social, giro, dirección, comuna y ciudad son obligatorios'
-        : null;
+    vigencia !== null && !(Number.isInteger(vigencia) && vigencia >= 1 && vigencia <= 365)
+      ? 'La vigencia de las cotizaciones va en días, de 1 a 365'
+      : actecos.length === 0 ||
+          actecos.length > 4 ||
+          actecos.some((n) => !Number.isInteger(n) || n <= 0)
+        ? 'Entre 1 y 4 códigos de actividad, numéricos'
+        : ['razonSocial', 'giro', 'direccion', 'comuna', 'ciudad'].some(
+              (k) => !datos[k as keyof Datos].trim(),
+            )
+          ? 'Razón social, giro, dirección, comuna y ciudad son obligatorios'
+          : null;
 
   const guardar = async () => {
     setOcupado(true);
@@ -130,6 +142,8 @@ export function DatosEmisor({ alGuardar }: { alGuardar: () => void }) {
         fechaResolucion: opcional(datos.fechaResolucion),
         casillaIntercambio: opcional(datos.casillaIntercambio),
         oficinaSii: opcional(datos.oficinaSii),
+        condicionesCotizacion: opcional(datos.condicionesCotizacion),
+        vigenciaCotizacionDias: vigencia,
       });
       setMensaje(
         'Datos guardados. Los documentos nuevos los usan; los emitidos conservan los suyos, también la unidad del SII.',
@@ -158,90 +172,139 @@ export function DatosEmisor({ alGuardar }: { alGuardar: () => void }) {
   );
 
   return (
-    <div className="pila ancha">
-      <div className="titulo">
-        <h1>Datos del emisor</h1>
-      </div>
-      <p className="tenue">
-        {rut(emisor.rut)} ·{' '}
-        {emisor.ambiente === 'produccion' ? 'Producción' : 'Certificación (Maullin)'}. Estos datos
-        van dentro de cada documento nuevo y se imprimen en el PDF. Los ya emitidos conservan los
-        suyos (están firmados). Cambiar algo aquí no lo cambia en el SII: un cambio de domicilio o
-        de giro se hace primero en sii.cl y después se refleja aquí.
-      </p>
+    <div className="ui mx-auto grid w-full max-w-5xl gap-4">
+      <CabeceraPagina
+        titulo="Datos del emisor"
+        descripcion={
+          <>
+            {rut(emisor.rut)} ·{' '}
+            {emisor.ambiente === 'produccion' ? 'Producción' : 'Certificación (Maullin)'}. Estos
+            datos van dentro de cada documento nuevo y se imprimen en el PDF. Los ya emitidos
+            conservan los suyos (están firmados). Cambiar algo aquí no lo cambia en el SII: un
+            cambio de domicilio o de giro se hace primero en sii.cl y después se refleja aquí.
+          </>
+        }
+      />
 
-      <section className="tarjeta pila">
-        <h2>En los documentos</h2>
-        {campo('razonSocial', 'Razón social', { max: LARGO.razonSocial })}
-        {campo('giro', 'Giro', { max: LARGO.giro })}
-        {campo('actecos', 'Actividades económicas (hasta 4, separadas por coma; va la primera)')}
-        <div className="fila">
-          {campo('direccion', 'Dirección de origen', { max: LARGO.direccion })}
-          {campo('comuna', 'Comuna', { max: LARGO.comuna })}
-          {campo('ciudad', 'Ciudad', { max: LARGO.ciudad })}
-        </div>
-        <div className="fila">
-          {campo('telefono', 'Teléfono', { max: 20 })}
-          {campo('email', 'Correo de contacto', { tipo: 'email' })}
-        </div>
-      </section>
+      <Tarjeta>
+        <TarjetaCabecera>
+          <TarjetaTitulo>En los documentos</TarjetaTitulo>
+        </TarjetaCabecera>
+        <TarjetaContenido className="pila">
+          {campo('razonSocial', 'Razón social', { max: LARGO.razonSocial })}
+          {campo('giro', 'Giro', { max: LARGO.giro })}
+          {campo('actecos', 'Actividades económicas (hasta 4, separadas por coma; va la primera)')}
+          <div className="fila">
+            {campo('direccion', 'Dirección de origen', { max: LARGO.direccion })}
+            {campo('comuna', 'Comuna', { max: LARGO.comuna })}
+            {campo('ciudad', 'Ciudad', { max: LARGO.ciudad })}
+          </div>
+          <div className="fila">
+            {campo('telefono', 'Teléfono', { max: 20 })}
+            {campo('email', 'Correo de contacto', { tipo: 'email' })}
+          </div>
+        </TarjetaContenido>
+      </Tarjeta>
 
-      <section className="tarjeta pila">
-        <h2>Autorización del SII</h2>
-        <div className="fila">
-          {campo('nroResolucion', 'N° de resolución', { max: 10 })}
-          {campo('fechaResolucion', 'Fecha de resolución', { tipo: 'date' })}
-          {campo('casillaIntercambio', 'Casilla de intercambio', { tipo: 'email' })}
-          {campo('oficinaSii', 'Unidad del SII (va en el recuadro rojo)', { max: 40 })}
-        </div>
-        {otraUnidad && (
-          <Aviso tipo="alerta">
-            {cambioComuna ? 'Cambió la comuna. ' : ''}
-            {datos.oficinaSii.trim()
-              ? 'Según'
-              : 'Falta la unidad del SII que exige el recuadro rojo; según'}{' '}
-            la tabla de oficinas del SII, a {datos.comuna.trim()} le corresponde «{sugerida}».
-            Confírmela en sii.cl antes de guardarla.{' '}
-            {admin && (
-              <button
-                className="enlace"
-                onClick={() => {
-                  setDatos({ ...datos, oficinaSii: sugerida });
-                  setMensaje(null);
-                }}
-              >
-                Usar «{sugerida}»
-              </button>
-            )}
-          </Aviso>
-        )}
-        {!sugerida && !datos.oficinaSii.trim() && (
-          <Aviso tipo="alerta">
-            Falta la unidad del SII: el recuadro rojo del documento la exige («S.I.I. - SANTIAGO
-            CENTRO»). Es la unidad del domicilio de la empresa; aparece en sii.cl, en los datos del
-            contribuyente.
-          </Aviso>
-        )}
-        <p className="tenue">
-          La unidad depende del domicilio: si la empresa se muda, primero se avisa el cambio en
-          sii.cl y después se cambian aquí dirección, comuna y unidad. Cada documento guarda la
-          unidad con que se emitió; el historial importado usa la de la comuna de su XML.
-        </p>
-        {emisor.fechaResolucion && (
+      <Tarjeta>
+        <TarjetaCabecera>
+          <TarjetaTitulo>Autorización del SII</TarjetaTitulo>
+        </TarjetaCabecera>
+        <TarjetaContenido className="pila">
+          <div className="fila">
+            {campo('nroResolucion', 'N° de resolución', { max: 10 })}
+            {campo('fechaResolucion', 'Fecha de resolución', { tipo: 'date' })}
+            {campo('casillaIntercambio', 'Casilla de intercambio', { tipo: 'email' })}
+            {campo('oficinaSii', 'Unidad del SII (va en el recuadro rojo)', { max: 40 })}
+          </div>
+          {otraUnidad && (
+            <Aviso tipo="alerta">
+              {cambioComuna ? 'Cambió la comuna. ' : ''}
+              {datos.oficinaSii.trim()
+                ? 'Según'
+                : 'Falta la unidad del SII que exige el recuadro rojo; según'}{' '}
+              la tabla de oficinas del SII, a {datos.comuna.trim()} le corresponde «{sugerida}».
+              Confírmela en sii.cl antes de guardarla.{' '}
+              {admin && (
+                <button
+                  className="enlace"
+                  onClick={() => {
+                    setDatos({ ...datos, oficinaSii: sugerida });
+                    setMensaje(null);
+                  }}
+                >
+                  Usar «{sugerida}»
+                </button>
+              )}
+            </Aviso>
+          )}
+          {!sugerida && !datos.oficinaSii.trim() && (
+            <Aviso tipo="alerta">
+              Falta la unidad del SII: el recuadro rojo del documento la exige («S.I.I. - SANTIAGO
+              CENTRO»). Es la unidad del domicilio de la empresa; aparece en sii.cl, en los datos
+              del contribuyente.
+            </Aviso>
+          )}
           <p className="tenue">
-            Resolución {emisor.nroResolucion} del {fecha(emisor.fechaResolucion)}: va en el pie de
-            cada documento. La casilla de intercambio es la que el SII publica para que los
-            proveedores envíen sus documentos; cambiarla aquí no la cambia en el SII.
+            La unidad depende del domicilio: si la empresa se muda, primero se avisa el cambio en
+            sii.cl y después se cambian aquí dirección, comuna y unidad. Cada documento guarda la
+            unidad con que se emitió; el historial importado usa la de la comuna de su XML.
           </p>
-        )}
-      </section>
+          {emisor.fechaResolucion && (
+            <p className="tenue">
+              Resolución {emisor.nroResolucion} del {fecha(emisor.fechaResolucion)}: va en el pie de
+              cada documento. La casilla de intercambio es la que el SII publica para que los
+              proveedores envíen sus documentos; cambiarla aquí no la cambia en el SII.
+            </p>
+          )}
+        </TarjetaContenido>
+      </Tarjeta>
+
+      <Tarjeta>
+        <TarjetaCabecera>
+          <TarjetaTitulo>Cotizaciones</TarjetaTitulo>
+        </TarjetaCabecera>
+        <TarjetaContenido className="pila">
+          <p className="tenue">
+            Lo que una cotización nueva propone por omisión. Se puede cambiar en cada cotización y
+            no toca las ya hechas.
+          </p>
+          <Campo etiqueta="Vigencia (días)" ancho="corto" ayuda="Sin esto, 30 días">
+            <input
+              className="num"
+              inputMode="numeric"
+              value={datos.vigenciaCotizacionDias}
+              readOnly={!admin}
+              onChange={(e) => {
+                setDatos({ ...datos, vigenciaCotizacionDias: e.target.value.replace(/\D/g, '') });
+                setMensaje(null);
+              }}
+            />
+          </Campo>
+          <Campo
+            etiqueta="Condiciones"
+            ayuda="Forma de pago, plazo de entrega, garantía: van al PDF de la cotización"
+          >
+            <textarea
+              rows={4}
+              maxLength={2000}
+              value={datos.condicionesCotizacion}
+              readOnly={!admin}
+              onChange={(e) => {
+                setDatos({ ...datos, condicionesCotizacion: e.target.value });
+                setMensaje(null);
+              }}
+            />
+          </Campo>
+        </TarjetaContenido>
+      </Tarjeta>
 
       <Aviso tipo="alerta">{sinGuardar ? problema : null}</Aviso>
       <Aviso>{error}</Aviso>
       <Aviso tipo="ok">{mensaje}</Aviso>
       {admin ? (
-        <div className="acciones">
-          <button
+        <div className="flex flex-wrap justify-end gap-2">
+          <Boton
             disabled={!sinGuardar || ocupado}
             onClick={() => {
               setDatos(original);
@@ -249,14 +312,14 @@ export function DatosEmisor({ alGuardar }: { alGuardar: () => void }) {
             }}
           >
             Descartar cambios
-          </button>
-          <button
-            className="primario"
+          </Boton>
+          <Boton
+            variante="primario"
             disabled={!sinGuardar || ocupado || !!problema}
             onClick={() => void guardar()}
           >
             {ocupado ? 'Guardando…' : 'Guardar'}
-          </button>
+          </Boton>
         </div>
       ) : (
         <p className="tenue">Sólo un administrador cambia estos datos.</p>

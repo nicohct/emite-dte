@@ -8,6 +8,7 @@ export const COLAS = {
   ENVIAR_CORREO: 'enviar_correo',
   ENVIAR_COTIZACION: 'enviar_cotizacion',
   ENVIAR_ORDEN_COMPRA: 'enviar_orden_compra',
+  ENVIAR_MENSAJE: 'enviar_mensaje',
   ENTREGAR_WEBHOOK: 'entregar_webhook',
   TAREA_SII: 'tarea_sii',
 } as const;
@@ -42,6 +43,21 @@ export interface TrabajoEnviarOrdenCompra {
   ordenCompraId: string;
   /** Destinatarios explícitos; si no vienen, el correo del contacto o los correos del proveedor. */
   para?: string[];
+}
+
+/**
+ * Un correo ya armado (estado de cuenta, recordatorio de cobro): el texto se fija al encolarlo, así
+ * sale lo mismo que se vio en la vista previa.
+ */
+export interface TrabajoEnviarMensaje {
+  emisorId: string;
+  para: string[];
+  asunto: string;
+  texto: string;
+  html: string;
+  /** Para el registro del worker: qué lo originó. */
+  origen: 'estado_cuenta' | 'recordatorio';
+  empresaId?: string;
 }
 
 export interface TrabajoTareaSii {

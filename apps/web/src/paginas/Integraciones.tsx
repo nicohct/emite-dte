@@ -5,6 +5,7 @@ import { fechaHora, rut } from '../formato';
 import { useCarga, useEmisor } from '../hooks';
 import type { AlcanceApiKey, ApiKey } from '../tipos';
 import { SecretoUnaVez } from './Usuarios';
+import { useConfirmar } from '../ui/confirmacion';
 
 const ALCANCES: Record<AlcanceApiKey, string> = {
   'dte:leer': 'Leer documentos, estados, PDF y XML',
@@ -15,6 +16,7 @@ const ALCANCES: Record<AlcanceApiKey, string> = {
 };
 
 export function Integraciones() {
+  const confirmar = useConfirmar();
   const { emisor } = useEmisor();
   const lista = useCarga(() => get<ApiKey[]>(`/emisores/${emisor.id}/api-keys`), [emisor.id]);
   const [nueva, setNueva] = useState(false);
@@ -23,9 +25,13 @@ export function Integraciones() {
 
   const revocar = async (k: ApiKey) => {
     if (
-      !window.confirm(
-        `¿Revocar la clave «${k.nombre}»? El sistema que la usa dejará de funcionar de inmediato y no se puede deshacer.`,
-      )
+      !(await confirmar({
+        titulo: `¿Revocar la clave «${k.nombre}»?`,
+        descripcion:
+          'El sistema que la usa dejará de funcionar de inmediato. No se puede deshacer.',
+        confirmar: 'Revocar',
+        peligro: true,
+      }))
     ) {
       return;
     }

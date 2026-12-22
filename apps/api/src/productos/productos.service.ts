@@ -46,10 +46,16 @@ export interface UsoProducto {
 }
 
 /** Producto con el precio como número (Prisma entrega Decimal) y, en los listados, su uso. */
-export type ProductoPublico = Omit<Producto, 'precioNeto' | 'stock' | 'costoPromedio'> & {
+export type ProductoPublico = Omit<
+  Producto,
+  'precioNeto' | 'stock' | 'costoPromedio' | 'stockMinimo' | 'fotoPath'
+> & {
   precioNeto: number;
   stock: number;
   costoPromedio: number;
+  stockMinimo: number | null;
+  /** Tiene foto: se ve en `GET /productos/{id}/foto`. */
+  tieneFoto: boolean;
   uso?: UsoProducto;
 };
 
@@ -121,6 +127,10 @@ export class ProductosService {
               { codigo: { contains: filtro.q, mode: 'insensitive' } },
               { nombre: { contains: filtro.q, mode: 'insensitive' } },
               { descripcion: { contains: filtro.q, mode: 'insensitive' } },
+              { marca: { contains: filtro.q, mode: 'insensitive' } },
+              ...(/^[\d\s-]{8,}$/.test(filtro.q)
+                ? [{ codigoBarras: filtro.q.replace(/[\s-]/g, '') }]
+                : []),
             ],
           }
         : {}),
@@ -206,6 +216,9 @@ export class ProductosService {
       'precio_neto',
       'exento',
       'categoria',
+      'marca',
+      'codigo_barras',
+      'stock_minimo',
       'activo',
       'origen',
       'fusionado_en',
@@ -228,6 +241,9 @@ export class ProductosService {
         String(Number(p.precioNeto)).replace('.', ','),
         p.exento ? 'si' : 'no',
         p.categoria ?? '',
+        p.marca ?? '',
+        p.codigoBarras ?? '',
+        p.stockMinimo == null ? '' : String(Number(p.stockMinimo)).replace('.', ','),
         p.activo ? 'si' : 'no',
         p.origen,
         p.fusionadoEnId ? (codigoDe.get(p.fusionadoEnId) ?? '') : '',
@@ -273,6 +289,23 @@ export class ProductosService {
       }
     }
     return grupos.sort((a, b) => b.productos.length - a.productos.length);
+  }
+
+  /**
+   * Categorías en uso con cuántos productos activos tiene cada una, la más usada primero: alimenta
+   * el filtro de la lista y las sugerencias de la ficha.
+   */
+  async categorias(emisorId: string): Promise<CategoriaProductos[]> {
+    exigirEmisor(emisorId);
+    const grupos = await this.prisma.cliente.producto.groupBy({
+      by: ['categoria'],
+      where: { emisorId, categoria: { not: null }, fusionadoEnId: null },
+      _count: { _all: true },
+    });
+    return grupos
+      .filter((g): g is typeof g & { categoria: string } => !!g.categoria)
+      .map((g) => ({ categoria: g.categoria, productos: g._count._all }))
+      .sort((a, b) => b.productos - a.productos || a.categoria.localeCompare(b.categoria, 'es'));
   }
 
   /**
@@ -690,9 +723,12 @@ export class ProductosService {
   ): Promise<ProductoPublico> {
     await this.verificarCodigoLibre(tx, datos.emisorId, datos.codigo);
     verificarInventario(datos.tipo, datos.controlaStock);
+    await verificarProveedor(tx, datos.emisorId, datos.proveedorPreferidoId);
+    const categoria = await categoriaCanonica(tx, datos.emisorId, datos.categoria);
     const creado = await tx.producto.create({
       data: {
         ...datos,
+        ...(categoria !== undefined ? { categoria } : {}),
         origen: accion === 'importar' ? 'csv' : 'manual',
         precios: { create: { precioNeto: datos.precioNeto } },
       },
@@ -712,12 +748,15 @@ export class ProductosService {
       await this.verificarCodigoLibre(tx, antes.emisorId, datos.codigo);
     }
     verificarInventario(datos.tipo ?? antes.tipo, datos.controlaStock ?? antes.controlaStock);
+    await verificarProveedor(tx, antes.emisorId, datos.proveedorPreferidoId);
     const cambiaPrecio =
       datos.precioNeto !== undefined && datos.precioNeto !== Number(antes.precioNeto);
+    const categoria = await categoriaCanonica(tx, antes.emisorId, datos.categoria, id);
     const despues = await tx.producto.update({
       where: { id },
       data: {
         ...datos,
+        ...(categoria !== undefined ? { categoria } : {}),
         ...(cambiaPrecio ? { precios: { create: { precioNeto: datos.precioNeto! } } } : {}),
       },
     });
@@ -748,13 +787,62 @@ export class ProductosService {
   }
 }
 
+export interface CategoriaProductos {
+  categoria: string;
+  productos: number;
+}
+
+/**
+ * La categoría con la grafía que ya usa otro producto del emisor si coincide sin mayúsculas, tildes
+ * ni signos («cables» cae en «Cables»), para no partir el filtro en dos. `undefined` y `null` pasan
+ * tal cual (no cambia o se quita).
+ */
+export async function categoriaCanonica(
+  tx: Tx,
+  emisorId: string,
+  categoria: string | null | undefined,
+  excluirId?: string,
+): Promise<string | null | undefined> {
+  if (!categoria) return categoria === '' ? null : categoria;
+  const clave = normalizarAlias(categoria);
+  const existentes = await tx.producto.findMany({
+    where: {
+      emisorId,
+      categoria: { not: null },
+      ...(excluirId ? { id: { not: excluirId } } : {}),
+    },
+    select: { categoria: true },
+    distinct: ['categoria'],
+  });
+  const igual = existentes.find((e) => e.categoria && normalizarAlias(e.categoria) === clave);
+  return igual?.categoria ?? categoria;
+}
+
 function publico(p: Producto): ProductoPublico {
+  const { fotoPath, ...resto } = p;
   return {
-    ...p,
+    ...resto,
     precioNeto: Number(p.precioNeto),
     stock: Number(p.stock),
     costoPromedio: Number(p.costoPromedio),
+    stockMinimo: p.stockMinimo === null ? null : Number(p.stockMinimo),
+    tieneFoto: !!fotoPath,
   };
+}
+
+/** El proveedor preferido tiene que ser una empresa del mismo emisor. */
+async function verificarProveedor(
+  tx: Tx,
+  emisorId: string,
+  proveedorId: string | null | undefined,
+): Promise<void> {
+  if (!proveedorId) return;
+  const empresa = await tx.empresa.findUnique({ where: { id: proveedorId } });
+  if (!empresa || empresa.emisorId !== emisorId) {
+    throw new BadRequestException({
+      error: { code: 'PROVEEDOR_NO_EXISTE', message: 'El proveedor preferido no existe' },
+    });
+  }
 }
 
 /** Sólo un bien lleva inventario: un servicio no tiene stock. */
@@ -781,6 +869,10 @@ function camposDesdeCsv(v: Record<string, string>): Record<string, unknown> {
   asignar('descripcion', sinEscape(columna(v, 'descripcion', 'detalle')));
   asignar('unidad', columna(v, 'unidad', 'um', 'unidad_medida'));
   asignar('categoria', sinEscape(columna(v, 'categoria', 'familia')));
+  asignar('marca', sinEscape(columna(v, 'marca')));
+  asignar('codigoBarras', columna(v, 'codigo_barras', 'ean', 'codigo_de_barras') || undefined);
+  const minimo = numeroCsv(columna(v, 'stock_minimo', 'minimo'));
+  if (minimo !== undefined) asignar('stockMinimo', minimo);
   asignar('exento', booleanoCsv(columna(v, 'exento', 'es_exento')));
   asignar('activo', booleanoCsv(columna(v, 'activo')));
   const tipo = columna(v, 'tipo');

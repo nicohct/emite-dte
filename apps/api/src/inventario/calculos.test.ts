@@ -66,6 +66,20 @@ describe('efectoDe', () => {
     ...extra,
   });
 
+  it('la nota de crédito por devolución devuelve sus líneas; la que anula, todo', () => {
+    const corrige = { tipoDocRef: '33', folioRef: '10', codigoRef: 3 };
+    const anula = { tipoDocRef: '33', folioRef: '10', codigoRef: 1 };
+    expect(efectoDe(doc(61, { referencias: [corrige], devuelveStock: true }))).toEqual({
+      tipo: 'devolucion_parcial',
+      documentos: [{ tipoDte: 33, folio: 10 }],
+    });
+    expect(efectoDe(doc(61, { referencias: [corrige] }))).toEqual({ tipo: 'ninguno' });
+    expect(efectoDe(doc(61, { referencias: [anula], devuelveStock: true }))).toEqual({
+      tipo: 'devolucion',
+      documentos: [{ tipoDte: 33, folio: 10 }],
+    });
+  });
+
   it('la factura saca stock', () => {
     expect(efectoDe(doc(33))).toEqual({ tipo: 'salida' });
     expect(efectoDe(doc(34))).toEqual({ tipo: 'salida' });

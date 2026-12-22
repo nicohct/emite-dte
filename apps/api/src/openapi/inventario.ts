@@ -1,6 +1,7 @@
 import { RequestMethod, SetMetadata, type Type } from '@nestjs/common';
 import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
-import { CLAVE_ALCANCE, CLAVE_PUBLICO } from '../auth/decoradores';
+import type { Permiso } from '@emite-dte/shared';
+import { CLAVE_ALCANCE, CLAVE_PERMISO, CLAVE_PUBLICO } from '../auth/decoradores';
 import type { Alcance } from '../auth/contexto';
 
 const CLAVE_FUERA_DE_OPENAPI = 'fueraDeOpenApi';
@@ -18,6 +19,8 @@ export interface Ruta {
   ruta: string;
   /** `null`: pública. Sin `@Alcance` la ruta exige `admin` (como el guard). */
   alcances: Alcance[] | null;
+  /** Permisos de la matriz (ADR-033), basta uno; `null` si la ruta no declara `@Permiso`. */
+  permisos: Permiso[] | null;
   /** Código de éxito: el de `@HttpCode` o el de Nest por omisión (POST 201, el resto 200). */
   status: number;
   /** `false` con `@FueraDeOpenApi`: no va al documento. */
@@ -43,11 +46,14 @@ export function inventario(controladores: Type[]): Ruta[] {
         Reflect.getMetadata(CLAVE_PUBLICO, handler) ?? Reflect.getMetadata(CLAVE_PUBLICO, ctrl);
       const alcances = (Reflect.getMetadata(CLAVE_ALCANCE, handler) ??
         Reflect.getMetadata(CLAVE_ALCANCE, ctrl)) as Alcance[] | undefined;
+      const permisos = (Reflect.getMetadata(CLAVE_PERMISO, handler) ??
+        Reflect.getMetadata(CLAVE_PERMISO, ctrl)) as Permiso[] | undefined;
       rutas.push({
         clave: `${metodo} ${ruta}`,
         metodo,
         ruta,
         alcances: publico ? null : (alcances ?? ['admin']),
+        permisos: permisos ?? null,
         status:
           (Reflect.getMetadata(HTTP_CODE_METADATA, handler) as number | undefined) ??
           (metodo === 'POST' ? 201 : 200),

@@ -1,6 +1,12 @@
-import { TIPOS_CON_REFERENCIA_OBLIGATORIA, validarRut } from '@emite-dte/shared';
+import {
+  TIPOS_CON_REFERENCIA_OBLIGATORIA,
+  limpiarGtin,
+  tipoGtin,
+  validarGtin,
+  validarRut,
+} from '@emite-dte/shared';
 import { esFechaSii } from './fecha';
-import type { DocumentoDte } from './tipos';
+import type { DocumentoDte, ItemDte } from './tipos';
 import { calcularTotales, type ResultadoTotales } from './totales';
 import { construirTransporteSii, validarTransporte } from './transporte';
 
@@ -120,7 +126,7 @@ export function construirDatosSii(doc: DocumentoDte): {
     const linea = calculo.lineas[i]!;
     return {
       NroLinDet: linea.nroLinea,
-      ...(item.codigo ? { CdgItem: { TpoCodigo: 'INT1', VlrCodigo: item.codigo } } : {}),
+      ...codigosItem(item),
       ...(linea.exento ? { IndExe: 1 } : {}),
       NmbItem: item.nombre,
       ...(item.descripcion ? { DscItem: item.descripcion } : {}),
@@ -164,4 +170,25 @@ export function construirDatosSii(doc: DocumentoDte): {
   }
 
   return { datos, calculo };
+}
+
+/**
+ * CdgItem de una línea (hasta 5 en el XSD): el código interno (INT1) y, si el producto lo tiene, su
+ * código de barras con el tipo según el largo (EAN13, EAN8, UPC, DUN14). Sin ninguno, no va.
+ */
+function codigosItem(item: ItemDte): { CdgItem?: CdgItem | CdgItem[] } {
+  const codigos = [
+    ...(item.codigo ? [{ TpoCodigo: 'INT1', VlrCodigo: item.codigo }] : []),
+    ...(item.codigoBarras && validarGtin(item.codigoBarras)
+      ? [{ TpoCodigo: tipoGtin(item.codigoBarras), VlrCodigo: limpiarGtin(item.codigoBarras) }]
+      : []),
+  ];
+  // Uno solo va como objeto, igual que antes de los códigos de barras: el XML no cambia.
+  if (codigos.length === 0) return {};
+  return { CdgItem: codigos.length === 1 ? codigos[0]! : codigos };
+}
+
+interface CdgItem {
+  TpoCodigo: string;
+  VlrCodigo: string;
 }

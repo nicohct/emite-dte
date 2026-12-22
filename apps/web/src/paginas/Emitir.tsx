@@ -12,7 +12,9 @@ import {
   cuerpoEdicion,
   documentoReferenciado,
   formDesdeDte,
+  formDuplicado,
   leerNumero,
+  lineasDesdeItems,
   lineaVacia,
   nuevaClave,
   llevaTransporte,
@@ -25,6 +27,7 @@ import {
   INDICADORES_TRASLADO,
   TIPOS_DESPACHO,
   TIPOS_REFERENCIA,
+  fecha,
   hoyChile,
   nombreTipo,
   numero,
@@ -37,6 +40,15 @@ import type { DteDetalle, DteListado, Empresa, EstimacionLineas, Pagina, Product
 import { FormEmpresa } from './Empresas';
 
 const TIPOS_EMISION: TipoDte[] = [33, 34, 61, 56, 52];
+
+/** Estados de un documento que vale la pena repetir: emitido y no rechazado ni anulado. */
+const ESTADOS_REPETIBLES: string[] = [
+  'emitido',
+  'enviado_sii',
+  'aceptado',
+  'aceptado_reparos',
+  'importado',
+];
 
 const RAZON_REFERENCIA: Record<string, string> = {
   '1': 'Anula documento de referencia',
@@ -82,13 +94,19 @@ function formInicial(tipo: TipoDte): FormDte {
 
 export function Emitir() {
   const { emisor } = useEmisor();
-  const creaClientes = useSesion().puede('catalogo:escribir');
+  const creaClientes = useSesion().tiene('ventas:crear');
+  // Emitir al SII es «ventas:sensible»; sin él sólo se guarda el borrador (la API lo rechaza).
+  const emiteSii = useSesion().tiene('ventas:sensible');
   const navegar = useNavigate();
   const [params] = useSearchParams();
   const tipoInicial = Number(params.get('tipo') ?? 33) as TipoDte;
   const [form, setForm] = useState<FormDte>(() => formInicial(tipoInicial));
   const [cliente, setCliente] = useState<Empresa | null>(null);
   const [nuevoCliente, setNuevoCliente] = useState(false);
+  // Lo escrito en el buscador de clientes: «Nuevo cliente» parte con ese RUT o razón social.
+  const [textoCliente, setTextoCliente] = useState('');
+  // Último documento del mismo tipo al cliente elegido, para repetirlo en un clic.
+  const [ultimo, setUltimo] = useState<DteListado | null>(null);
   const [confirmar, setConfirmar] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const intento = useRef<{ cuerpo: string; clave: string } | null>(null);
@@ -196,8 +214,140 @@ export function Emitir() {
     }));
   };
 
+  const duplicarId = params.get('duplicar');
+  const refId = params.get('ref');
+  const editarIdParam = params.get('editar');
+  useEffect(() => {
+    setUltimo(null);
+    if (!cliente || editarIdParam || refId || duplicarId) return;
+    let vigente = true;
+    get<Pagina<DteListado>>(
+      `/dtes?emisorId=${emisor.id}&receptor_id=${cliente.id}&tipo=${form.tipoDte}&limit=10`,
+    )
+      .then((p) => {
+        const valido = p.data.find((d) => ESTADOS_REPETIBLES.includes(d.estado));
+        if (vigente) setUltimo(valido ?? null);
+      })
+      .catch(() => vigente && setUltimo(null));
+    return () => {
+      vigente = false;
+    };
+  }, [cliente?.id, form.tipoDte]);
+
+  const repetirUltimo = async () => {
+    if (!ultimo) return;
+    try {
+      const d = await get<DteDetalle>(`/dtes/${ultimo.id}`);
+      setForm((f) => ({
+        ...f,
+        lineas: lineasDesdeItems(d.items),
+        descuentoGlobalPct: d.descuentoGlobalPct ? String(d.descuentoGlobalPct) : '',
+        preciosConIva: false,
+      }));
+      setUltimo(null);
+    } catch (e) {
+      setError(mensajeDeError(e));
+    }
+  };
+
+  // Guías del cliente que ninguna factura cita: se pueden juntar en esta factura.
+  const [guiasPendientes, setGuiasPendientes] = useState<DteListado[]>([]);
+  const [eligiendoGuias, setEligiendoGuias] = useState(false);
+  const facturable = form.tipoDte === 33 || form.tipoDte === 34;
+  useEffect(() => {
+    setGuiasPendientes([]);
+    if (!cliente || !facturable) return;
+    let vigente = true;
+    get<DteListado[]>(`/dtes/guias-por-facturar?emisorId=${emisor.id}&receptor_id=${cliente.id}`)
+      .then((g) => vigente && setGuiasPendientes(g))
+      .catch(() => undefined);
+    return () => {
+      vigente = false;
+    };
+  }, [cliente?.id, facturable]);
+  const guiasCitadas = new Set(
+    form.referencias.filter((r) => r.tipoDocumento === '52').map((r) => r.folio.trim()),
+  );
+  const guiasPorAgregar = guiasPendientes.filter((g) => !guiasCitadas.has(String(g.folio)));
+
+  /** Suma a la factura las líneas de las guías y una referencia a cada una. */
+  const agregarGuias = async (ids: string[]) => {
+    try {
+      const guias = await Promise.all(ids.map((id) => get<DteDetalle>(`/dtes/${id}`)));
+      setForm((f) => ({
+        ...f,
+        tipoDte: f.tipoDte === 34 ? 34 : 33,
+        lineas: [
+          ...f.lineas.filter((l) => l.nombre.trim() || l.precio.trim() || l.codigo.trim()),
+          ...guias.flatMap((g) => lineasDesdeItems(g.items)),
+        ],
+        referencias: [
+          ...f.referencias,
+          ...guias
+            .filter(
+              (g) =>
+                !f.referencias.some((r) => r.tipoDocumento === '52' && r.folio === String(g.folio)),
+            )
+            .map((g) => ({
+              clave: nuevaClave(),
+              tipoDocumento: '52',
+              folio: String(g.folio ?? ''),
+              fecha: g.fechaEmision.slice(0, 10),
+              codigo: '' as const,
+              razon: '',
+            })),
+        ],
+      }));
+      setEligiendoGuias(false);
+    } catch (e) {
+      setError(mensajeDeError(e));
+    }
+  };
+
+  // Facturar guías desde su detalle: ?guias=<id>,<id>. El cliente es el de la primera.
+  const guiasParam = params.get('guias');
+  useEffect(() => {
+    if (!guiasParam || editarId) return;
+    const ids = guiasParam.split(',').filter(Boolean).slice(0, 30);
+    void (async () => {
+      try {
+        const primera = await get<DteDetalle>(`/dtes/${ids[0]}`);
+        const empresa = await get<Empresa>(
+          `/empresas/por-rut/${encodeURIComponent(primera.receptorSnapshot.rut)}?emisorId=${emisor.id}`,
+        ).catch(() => null);
+        if (empresa) elegirCliente(empresa);
+        else setAviso(`El receptor ${rut(primera.receptorSnapshot.rut)} no está en el catálogo.`);
+        await agregarGuias(ids);
+      } catch (e) {
+        setError(mensajeDeError(e));
+      }
+    })();
+  }, [guiasParam]);
+
+  // Duplicar un documento: ?duplicar=<id>. Mismas líneas y cliente, fecha de hoy.
+  useEffect(() => {
+    if (!duplicarId) return;
+    void (async () => {
+      try {
+        const d = await get<DteDetalle>(`/dtes/${duplicarId}`);
+        const empresa = await get<Empresa>(
+          `/empresas/por-rut/${encodeURIComponent(d.receptorSnapshot.rut)}?emisorId=${emisor.id}`,
+        ).catch(() => null);
+        if (empresa) setCliente(empresa);
+        else setAviso(`El receptor ${rut(d.receptorSnapshot.rut)} ya no está en el catálogo.`);
+        const copia = formDuplicado(d, empresa, hoyChile());
+        const tipoValido = TIPOS_EMISION.includes(copia.tipoDte);
+        setForm({ ...copia, tipoDte: tipoValido ? copia.tipoDte : 33 });
+        if (!tipoValido)
+          setAviso(`Copia de ${nombreTipo(d.tipoDte)}: aquí se emite como factura electrónica.`);
+      } catch (e) {
+        setError(mensajeDeError(e));
+      }
+    })();
+  }, [duplicarId]);
+
   // Editar un borrador guardado: ?editar=<id>. Se usa la misma emisión guiada; guardar hace PATCH.
-  const editarId = params.get('editar');
+  const editarId = editarIdParam;
   const [cargandoBorrador, setCargandoBorrador] = useState(!!editarId);
   // Una clave por visita para emitir el borrador editado: un doble clic no emite dos veces.
   const claveEmitir = useRef(claveIdempotencia());
@@ -224,11 +374,20 @@ export function Emitir() {
     })();
   }, [editarId]);
 
+  // Facturar a un cliente desde Inicio o su ficha: ?receptor=<empresaId>.
+  const receptorId = params.get('receptor');
+  useEffect(() => {
+    if (!receptorId || editarId) return;
+    get<Empresa>(`/empresas/${receptorId}`)
+      .then(elegirCliente)
+      .catch((e) => setAviso(mensajeDeError(e)));
+  }, [receptorId]);
+
   // Nota de crédito o débito desde un documento: ?ref=<id>&codigo=1|2|3&tipo=61|56
-  const refId = params.get('ref');
   useEffect(() => {
     if (!refId) return;
     const codigo = (params.get('codigo') ?? '1') as '1' | '2' | '3';
+    const devolucion = params.get('devolucion') === '1' && tipoInicial === 61;
     void (async () => {
       try {
         const ref = await get<DteDetalle>(`/dtes/${refId}`);
@@ -246,19 +405,9 @@ export function Emitir() {
           lineas:
             codigo === '2'
               ? [{ ...lineaVacia(), nombre: 'Corrige texto', descripcion: '', precio: '0' }]
-              : ref.items.map((i) => ({
-                  clave: nuevaClave(),
-                  productoId: i.productoId ?? undefined,
-                  codigo: i.codigo ?? '',
-                  nombre: i.nombre,
-                  descripcion: i.descripcion ?? '',
-                  cantidad: String(i.cantidad),
-                  unidad: i.unidad ?? '',
-                  precio: String(i.precioUnitario),
-                  descuentoPct: i.descuentoPct ? String(i.descuentoPct) : '',
-                  exento: i.exento,
-                })),
+              : lineasDesdeItems(ref.items),
           descuentoGlobalPct: ref.descuentoGlobalPct ? String(ref.descuentoGlobalPct) : '',
+          devolucionStock: devolucion,
           referencias: [
             {
               clave: nuevaClave(),
@@ -266,7 +415,7 @@ export function Emitir() {
               folio: String(ref.folio ?? ''),
               fecha: ref.fechaEmision.slice(0, 10),
               codigo,
-              razon: RAZON_REFERENCIA[codigo] ?? '',
+              razon: devolucion ? 'Devolución de mercaderías' : (RAZON_REFERENCIA[codigo] ?? ''),
             },
           ],
         }));
@@ -324,6 +473,19 @@ export function Emitir() {
     }
   };
 
+  const puedeEmitir =
+    !enviando && !cargandoBorrador && calculo.errores.length === 0 && estimacion?.cabe !== false;
+  // Ctrl+Enter (⌘+Enter en Mac) abre la confirmación; ahí Enter emite.
+  useEffect(() => {
+    const alPresionar = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || confirmar || !cliente) return;
+      e.preventDefault();
+      if (puedeEmitir && emiteSii) setConfirmar(true);
+    };
+    window.addEventListener('keydown', alPresionar);
+    return () => window.removeEventListener('keydown', alPresionar);
+  }, [puedeEmitir, confirmar, cliente]);
+
   const esNota = form.tipoDte === 61 || form.tipoDte === 56;
   const esGuia = form.tipoDte === 52;
   const direccionCliente =
@@ -360,7 +522,11 @@ export function Emitir() {
         {cargandoBorrador ? null : !cliente ? (
           <div className="fila">
             <div className="crece">
-              <BuscadorEmpresa alElegir={elegirCliente} autoFocus />
+              <BuscadorEmpresa
+                alElegir={elegirCliente}
+                autoFocus
+                alCambiarTexto={setTextoCliente}
+              />
             </div>
             {creaClientes && <button onClick={() => setNuevoCliente(true)}>Nuevo cliente</button>}
           </div>
@@ -379,6 +545,20 @@ export function Emitir() {
                   ? `crédito ${cliente.diasCredito} días`
                   : 'contado'}
               </div>
+              {facturable && guiasPorAgregar.length > 0 && (
+                <button className="enlace" onClick={() => setEligiendoGuias(true)}>
+                  {guiasPorAgregar.length === 1
+                    ? '1 guía de despacho sin facturar: agregarla a esta factura…'
+                    : `${guiasPorAgregar.length} guías de despacho sin facturar: agregarlas a esta factura…`}
+                </button>
+              )}
+              {ultimo && form.lineas.every((l) => !l.nombre.trim() && !l.precio.trim()) && (
+                <button className="enlace" onClick={() => void repetirUltimo()}>
+                  Repetir la última{' '}
+                  {nombreTipo(ultimo.tipoDte).replace(' electrónica', '').toLowerCase()} (N°{' '}
+                  {ultimo.folio}, {fecha(ultimo.fechaEmision)}, {pesos(ultimo.montoTotal)})
+                </button>
+              )}
               {!esGuia && (!cliente.giro || cliente.direcciones.length === 0) && (
                 <Aviso tipo="alerta">
                   A este cliente le falta giro o dirección: el documento será rechazado. Complete la
@@ -646,6 +826,24 @@ export function Emitir() {
             </div>
           );
         })}
+        {form.tipoDte === 61 && (
+          <label className="interruptor">
+            <input
+              type="checkbox"
+              checked={!!form.devolucionStock}
+              onChange={(e) => cambiar({ devolucionStock: e.target.checked })}
+            />
+            Es por devolución: al emitirla, lo devuelto de productos que llevan inventario vuelve al
+            stock
+          </label>
+        )}
+        {form.tipoDte === 61 && form.devolucionStock && (
+          <p className="tenue">
+            Deje sólo las líneas y cantidades devueltas. Vuelven al stock al costo con que salieron,
+            sin pasar de lo vendido en el documento citado. Una nota que anula (código 1) ya
+            devuelve todo y no necesita esta marca.
+          </p>
+        )}
         <datalist id="tipos-referencia">
           {TIPOS_REFERENCIA.map((t) => (
             <option key={t.codigo} value={t.codigo}>
@@ -713,30 +911,37 @@ export function Emitir() {
             >
               {editarId ? 'Guardar cambios' : 'Guardar borrador'}
             </button>
-            <button
-              className="primario"
-              disabled={
-                enviando ||
-                cargandoBorrador ||
-                calculo.errores.length > 0 ||
-                estimacion?.cabe === false
-              }
-              title={
-                estimacion?.cabe === false
-                  ? 'No cabe en una hoja con esta plantilla: la API lo rechazaría. El borrador sí se puede guardar.'
-                  : undefined
-              }
-              onClick={() => setConfirmar(true)}
-            >
-              Emitir {nombreTipo(form.tipoDte).replace(' electrónica', '').toLowerCase()}
-            </button>
+            {emiteSii && (
+              <button
+                className="primario"
+                disabled={!puedeEmitir}
+                title={
+                  estimacion?.cabe === false
+                    ? 'No cabe en una hoja con esta plantilla: la API lo rechazaría. El borrador sí se puede guardar.'
+                    : 'Atajo: Ctrl+Enter'
+                }
+                onClick={() => setConfirmar(true)}
+              >
+                Emitir {nombreTipo(form.tipoDte).replace(' electrónica', '').toLowerCase()}
+              </button>
+            )}
           </div>
         </div>
       </section>
 
+      {eligiendoGuias && (
+        <Modal
+          titulo="Facturar guías de despacho"
+          alCerrar={() => setEligiendoGuias(false)}
+          ancho={640}
+        >
+          <ElegirGuias guias={guiasPorAgregar} alAgregar={(ids) => void agregarGuias(ids)} />
+        </Modal>
+      )}
       {nuevoCliente && (
         <Modal titulo="Nuevo cliente" alCerrar={() => setNuevoCliente(false)} ancho={860}>
           <FormEmpresa
+            inicial={textoCliente}
             alGuardar={(e) => {
               setNuevoCliente(false);
               elegirCliente(e);
@@ -767,13 +972,83 @@ export function Emitir() {
             ))}
             <div className="acciones">
               <button onClick={() => setConfirmar(false)}>Volver</button>
-              <button className="primario" disabled={enviando} onClick={() => void enviar(true)}>
+              <button
+                className="primario"
+                autoFocus
+                disabled={enviando}
+                onClick={() => void enviar(true)}
+              >
                 {enviando ? 'Emitiendo…' : 'Emitir ahora'}
               </button>
             </div>
           </div>
         </Modal>
       )}
+    </div>
+  );
+}
+
+/** Elige qué guías pendientes del cliente van a la factura; todas marcadas al abrir. */
+function ElegirGuias({
+  guias,
+  alAgregar,
+}: {
+  guias: DteListado[];
+  alAgregar: (ids: string[]) => void;
+}) {
+  const [marcadas, setMarcadas] = useState<Set<string>>(() => new Set(guias.map((g) => g.id)));
+  const alternar = (id: string) =>
+    setMarcadas((m) => {
+      const n = new Set(m);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const total = guias.filter((g) => marcadas.has(g.id)).reduce((a, g) => a + g.montoTotal, 0);
+  return (
+    <div className="pila">
+      <p className="tenue">
+        Sus líneas se suman al detalle y cada guía queda citada como referencia. La factura no
+        vuelve a sacar del inventario lo que la guía ya sacó.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th />
+            <th>Guía</th>
+            <th>Fecha</th>
+            <th className="num">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {guias.map((g) => (
+            <tr key={g.id} className="clicable" onClick={() => alternar(g.id)}>
+              <td>
+                <input
+                  type="checkbox"
+                  aria-label={`Guía ${g.folio}`}
+                  checked={marcadas.has(g.id)}
+                  onChange={() => alternar(g.id)}
+                  onClick={(e) => e.stopPropagation()}
+                />
+              </td>
+              <td>N° {g.folio}</td>
+              <td>{fecha(g.fechaEmision)}</td>
+              <td className="num">{pesos(g.montoTotal)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="acciones">
+        <span className="tenue">Suman {pesos(total)}</span>
+        <button
+          className="primario"
+          disabled={marcadas.size === 0}
+          onClick={() => alAgregar(guias.filter((g) => marcadas.has(g.id)).map((g) => g.id))}
+        >
+          Agregar {marcadas.size} {marcadas.size === 1 ? 'guía' : 'guías'}
+        </button>
+      </div>
     </div>
   );
 }

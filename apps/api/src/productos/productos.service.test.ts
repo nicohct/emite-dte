@@ -3,7 +3,13 @@ import { Prisma } from '@emite-dte/database';
 import { describe, expect, it } from 'vitest';
 import type { PrismaService } from '../comun/comun.module';
 import { esquemaProducto, esquemaProductoParcial } from './productos.schemas';
-import { ProductosService, campoCsv, normalizarAlias, sinEscape } from './productos.service';
+import {
+  ProductosService,
+  campoCsv,
+  categoriaCanonica,
+  normalizarAlias,
+  sinEscape,
+} from './productos.service';
 
 const PRODUCTO = {
   id: '00000000-0000-0000-0000-0000000000aa',
@@ -173,7 +179,7 @@ describe('ProductosService.exportarCsv', () => {
     expect(cabecera!.startsWith('﻿codigo;nombre;')).toBe(true);
     expect(cabecera).toContain(';fusionar_en;codigo_nuevo');
     expect(fila).toBe(
-      '"A;2";"Cable ""plano""";Descripción del catálogo;servicio;HRS;4201,68;no;;si;manual;;7;12,5;2026-09-01;3;;',
+      '"A;2";"Cable ""plano""";Descripción del catálogo;servicio;HRS;4201,68;no;;;;;si;manual;;7;12,5;2026-09-01;3;;',
     );
   });
 });
@@ -186,5 +192,24 @@ describe('campoCsv y sinEscape', () => {
     expect(sinEscape("'=SUMA(A1)")).toBe('=SUMA(A1)');
     expect(sinEscape("'Apóstrofo normal")).toBe("'Apóstrofo normal");
     expect(sinEscape(undefined)).toBeUndefined();
+  });
+});
+
+describe('categoriaCanonica', () => {
+  const tx = (categorias: string[]) =>
+    ({
+      producto: { findMany: async () => categorias.map((categoria) => ({ categoria })) },
+    }) as unknown as Parameters<typeof categoriaCanonica>[0];
+
+  it('usa la grafía existente si coincide sin mayúsculas ni tildes', async () => {
+    expect(await categoriaCanonica(tx(['Cables', 'Electrónica']), 'e', 'cables')).toBe('Cables');
+    expect(await categoriaCanonica(tx(['Electrónica']), 'e', 'ELECTRONICA')).toBe('Electrónica');
+  });
+
+  it('deja una categoría nueva tal cual y pasa undefined y null sin tocar', async () => {
+    expect(await categoriaCanonica(tx(['Cables']), 'e', 'Tornillos')).toBe('Tornillos');
+    expect(await categoriaCanonica(tx(['Cables']), 'e', undefined)).toBeUndefined();
+    expect(await categoriaCanonica(tx(['Cables']), 'e', null)).toBeNull();
+    expect(await categoriaCanonica(tx(['Cables']), 'e', '')).toBeNull();
   });
 });

@@ -10,6 +10,37 @@ import type { EstadoDte, MontosVenta, PanelVentas } from '../tipos';
 /** Venta neta: lo afecto más lo exento, sin IVA. */
 export const ventaNeta = (m: MontosVenta): number => m.montoNeto + m.montoExento;
 
+const MESES = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+];
+
+const NOMBRE_TRAMO: Record<string, string> = {
+  T1: '1er trimestre',
+  T2: '2º trimestre',
+  T3: '3er trimestre',
+  T4: '4º trimestre',
+};
+
+/** «marzo de 2026», «4º trimestre de 2026» o «2026». */
+function nombrePeriodo(d: PanelVentas): string {
+  if (!d.periodo) return String(d.anio);
+  const t = d.periodo.slice(5);
+  return t.startsWith('T')
+    ? `el ${NOMBRE_TRAMO[t]} de ${d.anio}`
+    : `${MESES[Number(t) - 1]!.toLowerCase()} de ${d.anio}`;
+}
+
 /** Orden en que se muestran los estados ante el SII. */
 const ORDEN_ESTADOS: EstadoDte[] = [
   'aceptado',
@@ -25,12 +56,26 @@ const ORDEN_ESTADOS: EstadoDte[] = [
  * Panel de ventas (ADR-022, fase 6): el año por mes frente al anterior, los clientes y productos
  * que más venden y lo que espera algo del SII o de nosotros.
  */
+/** Último día del mes o trimestre pedido. */
+function finDelPeriodo(d: PanelVentas): string {
+  const t = d.periodo!.slice(5);
+  const mes = t.startsWith('T') ? Number(t.slice(1)) * 3 : Number(t);
+  const ultimo = new Date(Date.UTC(d.anio, mes, 0)).getUTCDate();
+  return `${d.anio}-${String(mes).padStart(2, '0')}-${String(ultimo).padStart(2, '0')}`;
+}
+
 export function Panel() {
   const { emisor } = useEmisor();
   const [anio, setAnio] = useState(new Date().getFullYear());
+  // '' es el año completo; '01'…'12' un mes; 'T1'…'T4' un trimestre del año elegido.
+  const [tramo, setTramo] = useState('');
+  const periodo = tramo ? `${anio}-${tramo}` : '';
   const datos = useCarga(
-    () => get<PanelVentas>(`/reportes/panel?emisorId=${emisor.id}&anio=${anio}`),
-    [emisor.id, anio],
+    () =>
+      get<PanelVentas>(
+        `/reportes/panel?emisorId=${emisor.id}&anio=${anio}${periodo ? `&periodo=${periodo}` : ''}`,
+      ),
+    [emisor.id, anio, periodo],
   );
   const d = datos.datos;
 
@@ -40,6 +85,19 @@ export function Panel() {
         <h1>Panel de ventas</h1>
         <div className="filtros">
           <SelectorAnio anio={anio} alCambiar={setAnio} />
+          <select aria-label="Período" value={tramo} onChange={(e) => setTramo(e.target.value)}>
+            <option value="">Todo el año</option>
+            {['T1', 'T2', 'T3', 'T4'].map((t) => (
+              <option key={t} value={t}>
+                {NOMBRE_TRAMO[t]}
+              </option>
+            ))}
+            {MESES.map((m, i) => (
+              <option key={m} value={String(i + 1).padStart(2, '0')}>
+                {m}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
       <p className="tenue">
@@ -57,7 +115,12 @@ export function Panel() {
 function Contenido({ d }: { d: PanelVentas }) {
   const { actual, anterior } = d.totales;
   const enCurso = !d.actual.hasta.endsWith('-12-31');
-  const tramo = textoTramo(d);
+  const tramo = d.periodo
+    ? `${nombrePeriodo({ ...d, anio: d.anio - 1 })}${d.actual.hasta < finDelPeriodo(d) ? ' a la misma fecha' : ''}`
+    : textoTramo(d);
+  const titulo = d.periodo
+    ? `Venta neta de ${nombrePeriodo(d)}${d.actual.hasta < finDelPeriodo(d) ? ' a la fecha' : ''}`
+    : `Venta neta ${enCurso ? `de ${d.anio} a la fecha` : `de ${d.anio}`}`;
   const netoAnio = ventaNeta(actual);
   const estados = ORDEN_ESTADOS.filter((e) => d.estados[e]);
 
@@ -65,7 +128,7 @@ function Contenido({ d }: { d: PanelVentas }) {
     <>
       <div className="cifras">
         <div className="cifra">
-          <span>Venta neta {enCurso ? `de ${d.anio} a la fecha` : `de ${d.anio}`}</span>
+          <span>{titulo}</span>
           <strong>{pesos(netoAnio)}</strong>
           <small>
             <Variacion actual={netoAnio} anterior={ventaNeta(anterior)} /> frente a {tramo} (
@@ -94,8 +157,21 @@ function Contenido({ d }: { d: PanelVentas }) {
         <div className="cifra">
           <span>Clientes</span>
           <strong>{numero(d.totales.clientes)}</strong>
-          <small>con ventas en el año</small>
+          <small>con ventas en {d.periodo ? 'el período' : 'el año'}</small>
         </div>
+        {d.margen && d.margen.ventas !== 0 && (
+          <div
+            className="cifra"
+            title="Venta neta de las líneas con productos que llevan inventario, menos su costo según el kardex (costo promedio al momento de cada salida)"
+          >
+            <span>Margen bruto (con inventario)</span>
+            <strong>{pesos(d.margen.margen)}</strong>
+            <small>
+              {d.margen.porcentaje !== null && `${numero(d.margen.porcentaje)} % · `}
+              venta {compacto(d.margen.ventas)}, costo {compacto(d.margen.costo)}
+            </small>
+          </div>
+        )}
       </div>
 
       <div className="tarjeta">
@@ -152,7 +228,7 @@ function Contenido({ d }: { d: PanelVentas }) {
                 {d.clientes.length === 0 && (
                   <tr>
                     <td colSpan={4} className="tenue">
-                      Sin ventas en el año.
+                      Sin ventas en el período.
                     </td>
                   </tr>
                 )}
@@ -170,6 +246,9 @@ function Contenido({ d }: { d: PanelVentas }) {
                   <th>Producto</th>
                   <th className="num">Cantidad</th>
                   <th className="num">Neto</th>
+                  <th className="num" title="Margen bruto: neto menos el costo del kardex">
+                    Margen
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -181,12 +260,28 @@ function Contenido({ d }: { d: PanelVentas }) {
                     </td>
                     <td className="num">{numero(p.cantidad)}</td>
                     <td className="num">{pesos(p.monto)}</td>
+                    <td className="num">
+                      {p.costo === null || p.costo === undefined ? (
+                        <span className="tenue" title="No lleva inventario: sin costo">
+                          —
+                        </span>
+                      ) : (
+                        <>
+                          {pesos(p.monto - p.costo)}
+                          {p.monto !== 0 && (
+                            <div className="tenue">
+                              {numero(Math.round(((p.monto - p.costo) / p.monto) * 1000) / 10)} %
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </td>
                   </tr>
                 ))}
                 {d.productos.length === 0 && (
                   <tr>
-                    <td colSpan={3} className="tenue">
-                      Sin líneas con producto del catálogo en el año.
+                    <td colSpan={4} className="tenue">
+                      Sin líneas con producto del catálogo en el período.
                     </td>
                   </tr>
                 )}

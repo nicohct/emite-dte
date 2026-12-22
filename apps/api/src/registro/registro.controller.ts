@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { Alcance } from '../auth/decoradores';
+import { Alcance, Permiso } from '../auth/decoradores';
 import { validar } from '../comun/validacion';
 import {
   esquemaCargaRcv,
@@ -33,18 +33,21 @@ export class RegistroController {
   constructor(private readonly registro: RegistroService) {}
 
   @Get('periodos')
+  @Permiso('finanzas:ver')
   @Alcance('dte:leer')
   periodos(@Query() query: unknown) {
     return this.registro.periodos(validar(esquemaEmisorQuery, query).emisorId);
   }
 
   @Get('config')
+  @Permiso('finanzas:ver')
   @Alcance('dte:leer')
   config(@Query() query: unknown) {
     return this.registro.configIva(validar(esquemaEmisorQuery, query).emisorId);
   }
 
   @Put('config')
+  @Permiso('finanzas:modificar')
   @Alcance('dte:emitir')
   guardarConfig(@Body() cuerpo: unknown) {
     return this.registro.guardarConfigIva(validar(esquemaConfigIva, cuerpo));
@@ -52,12 +55,14 @@ export class RegistroController {
 
   /** Subir los CSV de «Descargar Detalles» del RCV (ventas por mes; compras por estado). */
   @Post('cargar')
+  @Permiso('finanzas:crear')
   @Alcance('dte:emitir')
   cargar(@Body() cuerpo: unknown) {
     return this.registro.cargar(validar(esquemaCargaRcv, cuerpo));
   }
 
   @Get(':periodo')
+  @Permiso('finanzas:ver')
   @Alcance('dte:leer')
   obtener(@Param('periodo') periodo: string, @Query() query: unknown) {
     return this.registro.obtenerPeriodo(
@@ -67,6 +72,7 @@ export class RegistroController {
   }
 
   @Get(':periodo/documentos')
+  @Permiso('finanzas:ver')
   @Alcance('dte:leer')
   documentos(@Param('periodo') periodo: string, @Query() query: unknown) {
     return this.registro.documentos(
@@ -74,13 +80,23 @@ export class RegistroController {
     );
   }
 
+  /** Asistente «Cerrar mes»: estado de cada paso del cierre del período. */
+  @Get(':periodo/cierre')
+  @Permiso('finanzas:ver')
+  @Alcance('dte:leer')
+  cierre(@Param('periodo') periodo: string, @Query() query: unknown) {
+    return this.registro.cierre(validar(esquemaEmisorQuery, query).emisorId, periodoDe(periodo));
+  }
+
   @Get(':periodo/iva')
+  @Permiso('finanzas:ver')
   @Alcance('dte:leer')
   iva(@Param('periodo') periodo: string, @Query() query: unknown) {
     return this.registro.iva(validar(esquemaEmisorQuery, query).emisorId, periodoDe(periodo));
   }
 
   @Get(':periodo/exportar')
+  @Permiso('finanzas:ver')
   @Alcance('dte:leer')
   async exportar(
     @Param('periodo') periodo: string,
@@ -107,6 +123,7 @@ export class RegistroController {
 
   /** La propuesta de F29 del SII y lo declarado, para comparar y encadenar el remanente. */
   @Put(':periodo/f29')
+  @Permiso('finanzas:modificar')
   @Alcance('dte:emitir')
   f29(@Param('periodo') periodo: string, @Body() cuerpo: unknown) {
     return this.registro.guardarF29(periodoDe(periodo), validar(esquemaF29, cuerpo));

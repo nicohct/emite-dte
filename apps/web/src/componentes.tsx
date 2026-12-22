@@ -76,6 +76,7 @@ function Autocompletar<T>({
   alElegir,
   vacio,
   autoFocus,
+  alCambiarTexto,
 }: {
   placeholder: string;
   buscar: (q: string) => Promise<T[]>;
@@ -83,6 +84,8 @@ function Autocompletar<T>({
   alElegir: (x: T) => void;
   vacio?: ReactNode;
   autoFocus?: boolean;
+  /** Lo escrito, para ofrecer crear lo que no se encontró con ese dato ya puesto. */
+  alCambiarTexto?: (q: string) => void;
 }) {
   const [q, setQ] = useState('');
   const [abierto, setAbierto] = useState(false);
@@ -107,6 +110,7 @@ function Autocompletar<T>({
         autoFocus={autoFocus}
         onChange={(e) => {
           setQ(e.target.value);
+          alCambiarTexto?.(e.target.value);
           setAbierto(true);
           setActivo(0);
         }}
@@ -150,19 +154,23 @@ export function BuscadorEmpresa({
   alElegir,
   autoFocus,
   proveedor = false,
+  alCambiarTexto,
 }: {
   alElegir: (e: Empresa) => void;
   autoFocus?: boolean;
   proveedor?: boolean;
+  alCambiarTexto?: (q: string) => void;
 }) {
   const { emisor } = useEmisor();
   return (
     <Autocompletar<Empresa>
       placeholder={`Buscar ${proveedor ? 'proveedor' : 'cliente'} por razón social o RUT…`}
       autoFocus={autoFocus}
+      alCambiarTexto={alCambiarTexto}
       buscar={(q) =>
+        // Sin texto, los clientes a quienes más se les emite van primero.
         get<Pagina<Empresa>>(
-          `/empresas?emisorId=${emisor.id}&limit=12${proveedor ? '' : '&es_cliente=true'}${q ? `&q=${encodeURIComponent(q)}` : ''}`,
+          `/empresas?emisorId=${emisor.id}&limit=12${proveedor ? '' : '&es_cliente=true'}${q ? `&q=${encodeURIComponent(q)}` : proveedor ? '' : '&orden=frecuentes'}`,
         ).then((p) => p.data)
       }
       render={(e) => (
@@ -194,6 +202,11 @@ export function BuscadorProducto({ alElegir }: { alElegir: (p: Producto) => void
             {pesos(p.precioNeto)} neto{p.exento ? ' · exento' : ''} · {numero(p.precioNeto)}/
             {p.unidad}
           </span>
+          {p.controlaStock && (
+            <span className={`insignia ${p.stock > 0 ? 'azul' : 'rojo'}`} title="Stock disponible">
+              stock {numero(p.stock)}
+            </span>
+          )}
         </>
       )}
       alElegir={alElegir}
@@ -206,10 +219,13 @@ export function ImportadorCsv({
   ruta,
   ayuda,
   alTerminar,
+  resumen,
 }: {
-  ruta: '/empresas/importar' | '/productos/importar';
+  ruta: '/empresas/importar' | '/productos/importar' | '/inventario/importar' | '/gastos/importar';
   ayuda: ReactNode;
   alTerminar: () => void;
+  /** Cómo contar lo nuevo y lo actualizado, si no son filas creadas y actualizadas. */
+  resumen?: (r: ResultadoImportacion) => string;
 }) {
   const { emisor } = useEmisor();
   const [archivo, setArchivo] = useState<File | null>(null);
@@ -262,8 +278,10 @@ export function ImportadorCsv({
       {resultado && (
         <Aviso tipo={resultado.errores.length > 0 ? 'alerta' : 'ok'}>
           {resultado.simulado ? 'Revisión: ' : 'Importado: '}
-          {resultado.filas} filas · {resultado.creadas} nuevas · {resultado.actualizadas}{' '}
-          actualizadas
+          {resultado.filas} filas ·{' '}
+          {resumen
+            ? resumen(resultado)
+            : `${resultado.creadas} nuevas · ${resultado.actualizadas} actualizadas`}
           {resultado.fusionadas ? ` · ${resultado.fusionadas} fusionadas` : ''} ·{' '}
           {resultado.errores.length} con error
           {resultado.errores.length > 0 && (

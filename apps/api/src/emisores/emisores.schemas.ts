@@ -19,6 +19,10 @@ export const esquemaEmisor = z.object({
   fechaResolucion: fecha.optional(),
   casillaIntercambio: z.string().email().optional(),
   ambiente: z.enum(['certificacion', 'produccion']).default('certificacion'),
+  /** Condiciones que una cotización nueva propone por omisión. */
+  condicionesCotizacion: z.string().max(2000).optional(),
+  /** Días de vigencia que una cotización nueva propone por omisión (sin esto, 30). */
+  vigenciaCotizacionDias: z.number().int().min(1).max(365).optional(),
 });
 
 export type DatosEmisor = z.infer<typeof esquemaEmisor>;
@@ -33,6 +37,8 @@ export const esquemaEmisorParcial = esquemaEmisor
     oficinaSii: z.string().max(40).nullable().optional(),
     fechaResolucion: fecha.nullable().optional(),
     casillaIntercambio: z.string().email().nullable().optional(),
+    condicionesCotizacion: z.string().max(2000).nullable().optional(),
+    vigenciaCotizacionDias: z.number().int().min(1).max(365).nullable().optional(),
   });
 
 export type DatosEmisorParcial = z.infer<typeof esquemaEmisorParcial>;

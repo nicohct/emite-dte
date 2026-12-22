@@ -4,7 +4,8 @@ import { COLAS, OPCIONES_WEBHOOK, crearCola, type TrabajoTareaSii } from './comu
 import { CifradorService, ColaService, PrismaService } from './comun/comun.module';
 import { ConfigService } from './comun/config.service';
 import { cargarConfig, habilitarBigIntEnJson } from './config';
-import { CorreoService, transporteSmtp } from './documentos/correo';
+import { FuenteCorreo } from './correo/salida';
+import { CorreoService } from './documentos/correo';
 import { DocumentosService } from './documentos/documentos.service';
 import { EmisoresService } from './emisores/emisores.service';
 import { EmpresasService } from './empresas/empresas.service';
@@ -43,14 +44,15 @@ async function main(): Promise<void> {
   );
   const envios = new EnviosService(prisma, cifrador, boss, notificador);
   const documentos = new DocumentosService(prisma, config.GOTENBERG_URL, config.FILES_DIR);
-  const smtp = {
+  // Correo de salida: el de Configuración > Correo de salida y, sin él, SMTP_* del .env.
+  const salida = new FuenteCorreo(prisma, () => cifrador, {
     host: config.SMTP_HOST,
     port: config.SMTP_PORT,
     user: config.SMTP_USER,
     pass: config.SMTP_PASS,
     from: config.SMTP_FROM,
-  };
-  const correo = new CorreoService(prisma, documentos, smtp);
+  });
+  const correo = new CorreoService(prisma, documentos, salida);
   await registrarTrabajos(boss, envios, documentos, correo, notificador, prisma, cifrador);
 
   // Los servicios de la API que usan las tareas del SII y la recepción, sin levantar Nest.
@@ -101,24 +103,28 @@ async function main(): Promise<void> {
     }
   });
 
-  const avisos = {
-    transporter: config.SMTP_HOST ? transporteSmtp(smtp) : undefined,
-    from: config.SMTP_FROM,
-    para: config.AVISO_CORREO ?? [],
-    url: config.PUBLIC_URL,
+  /** Avisos de operación con el correo de salida vigente en cada pasada. */
+  const avisos = async () => {
+    const s = await salida.actual();
+    return {
+      transporter: s.transporter,
+      from: s.from,
+      para: s.avisosPara.length > 0 ? s.avisosPara : (config.AVISO_CORREO ?? []),
+      url: config.PUBLIC_URL,
+    };
   };
   const estadoAvisos = {};
   const estadoVencimientos = {};
+  const errorBarrido = (error: unknown) =>
+    console.error(JSON.stringify({ nivel: 'error', origen: 'barrido', msg: String(error) }));
   const barrido = setInterval(() => {
-    barrer(boss, prisma).catch((error: unknown) =>
-      console.error(JSON.stringify({ nivel: 'error', origen: 'barrido', msg: String(error) })),
-    );
-    barrerEnvios(boss, prisma, avisos, estadoAvisos).catch((error: unknown) =>
-      console.error(JSON.stringify({ nivel: 'error', origen: 'barrido', msg: String(error) })),
-    );
-    barrerVencimientos(prisma, avisos, estadoVencimientos).catch((error: unknown) =>
-      console.error(JSON.stringify({ nivel: 'error', origen: 'barrido', msg: String(error) })),
-    );
+    barrer(boss, prisma).catch(errorBarrido);
+    avisos()
+      .then(async (correoAvisos) => {
+        await barrerEnvios(boss, prisma, correoAvisos, estadoAvisos).catch(errorBarrido);
+        await barrerVencimientos(prisma, correoAvisos, estadoVencimientos).catch(errorBarrido);
+      })
+      .catch(errorBarrido);
   }, 60_000);
 
   // Casilla de intercambio: una lectura a la vez; si quedan mensajes, la siguiente va enseguida.
@@ -135,7 +141,7 @@ async function main(): Promise<void> {
         carpeta: config.IMAP_CARPETA,
         desde: config.IMAP_DESDE,
       },
-      { transporter: config.SMTP_HOST ? transporteSmtp(smtp) : undefined, from: config.SMTP_FROM },
+      salida,
     );
     const leer = async (): Promise<void> => {
       let siguiente = config.IMAP_INTERVALO_SEGUNDOS * 1000;
@@ -151,9 +157,15 @@ async function main(): Promise<void> {
     lectura = setTimeout(() => void leer(), 10_000);
   }
 
+  const correoInicial = await salida.actual().catch(() => null);
   log('info', 'worker listo', {
     ambiente: config.AMBIENTE,
-    smtp: config.SMTP_HOST ? `${config.SMTP_HOST}:${config.SMTP_PORT}` : 'sin configurar',
+    smtp:
+      correoInicial?.origen === 'app'
+        ? 'configurado en la app'
+        : config.SMTP_HOST
+          ? `${config.SMTP_HOST}:${config.SMTP_PORT}`
+          : 'sin configurar',
     imap: config.IMAP_HOST
       ? `${config.IMAP_HOST}:${config.IMAP_PORT}/${config.IMAP_CARPETA}`
       : 'sin configurar',

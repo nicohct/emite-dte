@@ -4,7 +4,10 @@ import { describe, expect, it } from 'vitest';
 import type { ConfigService } from '../comun/config.service';
 import { AutenticacionGuard } from './auth.guard';
 import type { AuthService } from './auth.service';
+import type { Permiso } from '@emite-dte/shared';
+import { PERMISO_DE_ALCANCE, concesionDeUsuario } from './permisos';
 import {
+  condicionEmisor,
   conContexto,
   exigirEmisor,
   principalActual,
@@ -22,11 +25,24 @@ const PRINCIPALES: Record<string, Principal> = {
     emisorId: EMISOR_A,
     nombre: 'Prueba',
     alcances: ['dte:leer', 'dte:emitir'],
+    permisos: [],
+  },
+  'Bearer clave-matriz': {
+    tipo: 'api_key',
+    id: 'k2',
+    emisorId: EMISOR_A,
+    nombre: 'Matriz',
+    alcances: [],
+    permisos: ['compras:ver'],
   },
   'Bearer admin': { tipo: 'admin' },
 };
 
-function usuario(rol: 'admin' | 'emisor' | 'consulta', debeCambiarClave = false): Principal {
+function usuario(
+  rol: 'admin' | 'emisor' | 'consulta',
+  debeCambiarClave = false,
+  emisores: string[] | null = null,
+): Principal {
   return {
     tipo: 'usuario',
     id: 'u1',
@@ -35,6 +51,8 @@ function usuario(rol: 'admin' | 'emisor' | 'consulta', debeCambiarClave = false)
     rol,
     sesionId: 's1',
     debeCambiarClave,
+    concesion: concesionDeUsuario(rol, null),
+    emisores,
   };
 }
 
@@ -48,7 +66,18 @@ interface Peticion {
   body?: unknown;
 }
 
-function preparar(opciones: { publico?: boolean; alcances?: Alcance[]; sesion?: Principal }) {
+function preparar(opciones: {
+  publico?: boolean;
+  alcances?: Alcance[];
+  /** `@Permiso` de la ruta; por omisión, el equivalente de cada alcance antiguo. */
+  permisos?: Permiso[];
+  sesion?: Principal;
+}) {
+  const permisos =
+    opciones.permisos ??
+    opciones.alcances
+      ?.filter((a): a is keyof typeof PERMISO_DE_ALCANCE => a in PERMISO_DE_ALCANCE)
+      .map((a) => PERMISO_DE_ALCANCE[a]);
   const auth = {
     autenticarBearer: async (token: string) => PRINCIPALES[`Bearer ${token}`] ?? null,
     autenticarSesion: async (token: string) =>
@@ -56,7 +85,13 @@ function preparar(opciones: { publico?: boolean; alcances?: Alcance[]; sesion?: 
   } as unknown as AuthService;
   const reflector = {
     getAllAndOverride: (clave: string) =>
-      clave === 'publico' ? opciones.publico : opciones.alcances,
+      clave === 'publico'
+        ? opciones.publico
+        : clave === 'permiso'
+          ? permisos?.length
+            ? permisos
+            : undefined
+          : opciones.alcances,
   } as unknown as Reflector;
   const config = { valores: { PUBLIC_URL: undefined } } as unknown as ConfigService;
   return new AutenticacionGuard(reflector, auth, config);
@@ -175,6 +210,81 @@ describe('AutenticacionGuard', () => {
     expect(completo.codigo).toBeNull();
     expect(completo.req.query.emisorId).toBe(EMISOR_A);
     expect(completo.req.body).toEqual({ tipoDte: 33, emisorId: EMISOR_A });
+  });
+});
+
+describe('permisos de la matriz (ADR-033)', () => {
+  const cookie = 'emite_sesion=buena';
+
+  it('un usuario necesita uno de los permisos de la ruta; sin @Permiso, sólo administradores', async () => {
+    const base = usuario('emisor');
+    if (base.tipo !== 'usuario') throw new Error('usuario esperado');
+    const vendedor: Principal = {
+      ...base,
+      concesion: { todo: false, permisos: ['ventas:ver', 'ventas:crear'] },
+    };
+    const ruta = (permisos?: Permiso[]) =>
+      preparar({ alcances: ['dte:emitir'], permisos, sesion: vendedor });
+    expect((await probar(ruta(['ventas:crear']), { cookie, method: 'POST' })).codigo).toBeNull();
+    expect((await probar(ruta(['ventas:sensible']), { cookie, method: 'POST' })).codigo).toBe(
+      'SIN_PERMISO',
+    );
+    expect(
+      (await probar(ruta(['compras:crear', 'ventas:crear']), { cookie, method: 'POST' })).codigo,
+    ).toBeNull();
+    const sinPermiso = preparar({ alcances: ['admin'], permisos: [], sesion: vendedor });
+    expect((await probar(sinPermiso, { cookie })).codigo).toBe('SIN_PERMISO');
+  });
+
+  it('una API key con permisos de la matriz se mide con @Permiso, y una antigua con @Alcance', async () => {
+    const matriz = { authorization: 'Bearer clave-matriz' };
+    const antigua = { authorization: 'Bearer clave-a' };
+    const oc = preparar({ alcances: ['dte:leer'], permisos: ['compras:ver'] });
+    expect((await probar(oc, matriz)).codigo).toBeNull();
+    expect((await probar(oc, antigua)).codigo).toBeNull();
+    const productos = preparar({ alcances: ['catalogo:leer'], permisos: ['inventario:ver'] });
+    expect((await probar(productos, matriz)).codigo).toBe('SIN_PERMISO');
+    expect((await probar(productos, antigua)).codigo).toBe('SIN_PERMISO');
+  });
+});
+
+describe('usuario limitado a algunas empresas (ADR-033)', () => {
+  const cookie = 'emite_sesion=buena';
+  const g = preparar({ alcances: ['dte:leer'], sesion: usuario('emisor', false, [EMISOR_A]) });
+
+  it('rechaza otra empresa en la ruta, el query y el cuerpo, y no completa el emisor', async () => {
+    expect((await probar(g, { cookie, params: { emisorId: EMISOR_B } })).codigo).toBe(
+      'NO_ENCONTRADO',
+    );
+    expect((await probar(g, { cookie, query: { emisorId: EMISOR_B } })).codigo).toBe(
+      'EMISOR_NO_PERMITIDO',
+    );
+    expect((await probar(g, { cookie, method: 'POST', body: { emisorId: EMISOR_B } })).codigo).toBe(
+      'EMISOR_NO_PERMITIDO',
+    );
+    expect((await probar(g, { cookie, query: { emisorId: [EMISOR_A] } })).codigo).toBe(
+      'EMISOR_NO_PERMITIDO',
+    );
+    const propia = await probar(g, { cookie, query: { emisorId: EMISOR_A } });
+    expect(propia.codigo).toBeNull();
+    const sin = await probar(g, { cookie, method: 'POST', body: { tipoDte: 33 } });
+    expect(sin.codigo).toBeNull();
+    expect(sin.req.body).toEqual({ tipoDte: 33 });
+  });
+
+  it('exigirEmisor y condicionEmisor lo acotan a sus empresas', async () => {
+    await conContexto({ principal: usuario('consulta', false, [EMISOR_A]) }, async () => {
+      expect(() => exigirEmisor(EMISOR_A)).not.toThrow();
+      expect(() => exigirEmisor(EMISOR_B)).toThrow();
+      expect(condicionEmisor()).toBe(EMISOR_A);
+      expect(() => condicionEmisor(EMISOR_B)).toThrow();
+    });
+    await conContexto({ principal: usuario('consulta', false, [EMISOR_A, EMISOR_B]) }, async () => {
+      expect(condicionEmisor()).toEqual({ in: [EMISOR_A, EMISOR_B] });
+    });
+    await conContexto({ principal: usuario('consulta') }, async () => {
+      expect(condicionEmisor()).toBeUndefined();
+    });
   });
 });
 

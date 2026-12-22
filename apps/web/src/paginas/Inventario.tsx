@@ -1,7 +1,8 @@
+import { Boxes, Download, ShoppingCart, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { get, mensajeDeError, post } from '../api';
-import { Aviso, Cargando, Campo, Modal } from '../componentes';
+import { Aviso, Cargando, Campo, ImportadorCsv, Modal } from '../componentes';
 import { leerNumero } from '../emision/modelo';
 import { fecha, hoyChile, monto, numero, pesos, TIPO_CORTO } from '../formato';
 import { useCarga, useDiferido, useEmisor, useSesion } from '../hooks';
@@ -12,6 +13,12 @@ import type {
   SaldoInventario,
   TipoMovimientoInventario,
 } from '../tipos';
+import { Boton } from '../ui/boton';
+import { CabeceraPagina } from '../ui/cabecera';
+import { Entrada } from '../ui/campo';
+import { Insignia } from '../ui/insignia';
+import { TablaDatos, type ColumnaTabla } from '../ui/tabla-datos';
+import { EstadoVacio } from '../ui/vacio';
 
 type Orden = 'nombre' | 'codigo' | 'stock' | 'costo' | 'valor';
 
@@ -29,6 +36,7 @@ const TIPOS: Record<TipoMovimientoInventario, string> = {
   ajuste: 'Ajuste',
   reverso: 'Reverso',
   ajuste_costo: 'Costo final de importación',
+  devolucion_venta: 'Devolución (nota de crédito)',
 };
 
 /** Costo por unidad: a peso si es entero, con decimales si no. */
@@ -55,9 +63,11 @@ export function Inventario() {
     `&estado=${filtro('estado') || 'todos'}&activo=${filtro('inactivos') ? 'todos' : 'true'}` +
     (diferido ? `&q=${encodeURIComponent(diferido)}` : '');
   const lista = useCarga(() => get<ListadoInventario>(`/inventario?${consulta}`), [consulta]);
+  const cargaStock = useSesion().tiene('inventario:sensible');
+  const [importando, setImportando] = useState(false);
   const filas = lista.datos?.data ?? [];
 
-  const ordenarPor = (columna: Orden) => {
+  const ordenarPor = (columna: string) => {
     const n = new URLSearchParams(params);
     if (orden === columna) n.set('direccion', direccion === 'asc' ? 'desc' : 'asc');
     else {
@@ -66,132 +76,181 @@ export function Inventario() {
     }
     setParams(n, { replace: true });
   };
-  const flecha = (c: Orden) => (orden === c ? (direccion === 'asc' ? ' ▲' : ' ▼') : '');
+  type Fila = ListadoInventario['data'][number];
+  const columnas: ColumnaTabla<Fila>[] = [
+    {
+      clave: 'codigo',
+      titulo: 'Código',
+      orden: 'codigo',
+      fija: true,
+      celda: (p) => <span className="font-mono">{p.codigo}</span>,
+    },
+    {
+      clave: 'nombre',
+      titulo: 'Producto',
+      orden: 'nombre',
+      principal: true,
+      celda: (p) => p.nombre,
+    },
+    {
+      clave: 'stock',
+      titulo: 'Stock',
+      orden: 'stock',
+      numero: true,
+      fija: true,
+      celda: (p) => (
+        <span className={p.stock < 0 ? 'font-medium text-destructive' : undefined}>
+          {numero(p.stock)}
+        </span>
+      ),
+    },
+    { clave: 'unidad', titulo: 'Unidad', celda: (p) => p.unidad },
+    {
+      clave: 'costo',
+      titulo: 'Costo prom.',
+      orden: 'costo',
+      numero: true,
+      celda: (p) => costo(p.costoPromedio),
+    },
+    { clave: 'valor', titulo: 'Valor', orden: 'valor', numero: true, celda: (p) => pesos(p.valor) },
+    {
+      clave: 'ultimo',
+      titulo: 'Último mov.',
+      celda: (p) => (p.ultimoMovimiento ? fecha(p.ultimoMovimiento) : 'Sin movimientos'),
+    },
+  ];
 
   return (
-    <div className="pila ancha">
-      <div className="titulo">
-        <h1>Inventario</h1>
-        <div className="acciones">
-          <a
-            className="boton"
-            href={`/api/v1/inventario/exportar?${consulta}`}
-            download="inventario.csv"
-          >
-            Exportar CSV
-          </a>
-        </div>
-      </div>
-      <p className="tenue">
-        Stock a costo promedio ponderado de los productos que llevan inventario (se activa en la
-        ficha del producto). Entra con las recepciones de las órdenes de compra y sale al emitir una
-        factura, boleta o guía de venta; la factura que cita una guía no saca otra vez y la nota de
-        crédito que anula devuelve.
-      </p>
-      <div className="filtros">
-        <input
-          type="search"
-          placeholder="Código o nombre…"
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
-            poner('q', e.target.value);
-          }}
-        />
-        <select
-          value={filtro('estado') || 'todos'}
-          onChange={(e) => poner('estado', e.target.value === 'todos' ? '' : e.target.value)}
-          aria-label="Stock"
-        >
-          {Object.entries(ESTADOS).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
-        <label className="interruptor">
-          <input
-            type="checkbox"
-            checked={!!filtro('inactivos')}
-            onChange={(e) => poner('inactivos', e.target.checked ? '1' : '')}
+    <div className="ui mx-auto grid w-full gap-4">
+      <CabeceraPagina
+        titulo="Inventario"
+        descripcion="Stock a costo promedio ponderado de los productos que llevan inventario (se activa en la ficha del producto). Entra con las recepciones de las órdenes de compra y sale al emitir una factura, boleta o guía de venta; la factura que cita una guía no saca otra vez y la nota de crédito que anula devuelve."
+        acciones={
+          <>
+            <Boton asChild>
+              <Link to="/inventario/por-reponer">
+                <ShoppingCart aria-hidden />
+                Por reponer
+              </Link>
+            </Boton>
+            {cargaStock && (
+              <Boton onClick={() => setImportando(true)}>
+                <Upload aria-hidden />
+                Cargar stock inicial
+              </Boton>
+            )}
+            <Boton asChild>
+              <a href={`/api/v1/inventario/exportar?${consulta}`} download="inventario.csv">
+                <Download aria-hidden />
+                Exportar CSV
+              </a>
+            </Boton>
+          </>
+        }
+      />
+      {importando && (
+        <Modal titulo="Stock inicial desde CSV" alCerrar={() => setImportando(false)} ancho={620}>
+          <ImportadorCsv
+            ruta="/inventario/importar"
+            alTerminar={() => lista.recargar()}
+            resumen={(r) =>
+              `${r.creadas} con stock inicial · ${r.actualizadas} empiezan a llevar inventario`
+            }
+            ayuda={
+              <>
+                Columnas <code>codigo</code>, <code>cantidad</code> y <code>costo_unitario</code>{' '}
+                (pesos por unidad, sin IVA). Sirve para el primer conteo: cada producto debe existir
+                en el catálogo y no tener movimientos todavía; si no llevaba inventario, pasa a
+                llevarlo. Para corregir después, use un ajuste en el kardex. Revise el archivo antes
+                de importarlo.
+              </>
+            }
           />
-          Incluir inactivos
-        </label>
-      </div>
+        </Modal>
+      )}
       {lista.datos && lista.datos.totales.productos > 0 && (
-        <div className="barra-totales">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-lg border bg-card px-4 py-2 text-sm">
           <span>
             <strong>{numero(lista.datos.totales.productos)}</strong>{' '}
             {lista.datos.totales.productos === 1 ? 'producto' : 'productos'} · Valor{' '}
             <strong>{pesos(lista.datos.totales.valor)}</strong>
           </span>
           {lista.datos.totales.negativos > 0 && (
-            <span className="insignia rojo">
-              {lista.datos.totales.negativos} con stock negativo
-            </span>
+            <Insignia tono="peligro">{lista.datos.totales.negativos} con stock negativo</Insignia>
           )}
         </div>
       )}
       <Aviso>{lista.error}</Aviso>
       {lista.cargando && !lista.datos && <Cargando />}
-      <div className="tabla-desplazable">
-        <table>
-          <thead>
-            <tr>
-              <th className="ordenable" onClick={() => ordenarPor('codigo')}>
-                Código{flecha('codigo')}
-              </th>
-              <th className="ordenable" onClick={() => ordenarPor('nombre')}>
-                Producto{flecha('nombre')}
-              </th>
-              <th className="num ordenable" onClick={() => ordenarPor('stock')}>
-                Stock{flecha('stock')}
-              </th>
-              <th>Unidad</th>
-              <th className="num ordenable" onClick={() => ordenarPor('costo')}>
-                Costo prom.{flecha('costo')}
-              </th>
-              <th className="num ordenable" onClick={() => ordenarPor('valor')}>
-                Valor{flecha('valor')}
-              </th>
-              <th>Último mov.</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filas.map((p) => (
-              <tr
-                key={p.id}
-                className={`clicable ${p.activo ? '' : 'inactiva'}`}
-                onClick={() => navegar(`/inventario/${p.id}`)}
-              >
-                <td className="mono">{p.codigo}</td>
-                <td>{p.nombre}</td>
-                <td className={`num ${p.stock < 0 ? 'baja' : ''}`}>{numero(p.stock)}</td>
-                <td>{p.unidad}</td>
-                <td className="num">{costo(p.costoPromedio)}</td>
-                <td className="num">{pesos(p.valor)}</td>
-                <td className="tenue">
-                  {p.ultimoMovimiento ? fecha(p.ultimoMovimiento) : 'Sin movimientos'}
-                </td>
-              </tr>
-            ))}
-            {lista.datos && filas.length === 0 && (
-              <tr>
-                <td colSpan={7} className="tenue">
-                  {q || filtro('estado') ? (
-                    'Sin productos que coincidan.'
-                  ) : (
-                    <>
-                      Ningún producto lleva inventario todavía: actívalo con «Lleva inventario» en{' '}
-                      <Link to="/productos">Productos</Link> y registra su stock inicial aquí.
-                    </>
-                  )}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+      <TablaDatos
+        clave="inventario"
+        columnas={columnas}
+        filas={filas}
+        idDe={(p) => p.id}
+        etiquetaDe={(p) => `${p.codigo} ${p.nombre}`}
+        orden={orden}
+        direccion={direccion as 'asc' | 'desc'}
+        alOrdenar={ordenarPor}
+        alAbrirFila={(p) => navegar(`/inventario/${p.id}`)}
+        claseFila={(p) => (p.activo ? undefined : 'text-muted-foreground')}
+        cargando={lista.cargando}
+        filtros={
+          <>
+            <Entrada
+              type="search"
+              className="max-w-xs"
+              aria-label="Buscar"
+              placeholder="Código o nombre…"
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value);
+                poner('q', e.target.value);
+              }}
+            />
+            <select
+              aria-label="Stock"
+              className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+              value={filtro('estado') || 'todos'}
+              onChange={(e) => poner('estado', e.target.value === 'todos' ? '' : e.target.value)}
+            >
+              {Object.entries(ESTADOS).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-4 accent-primary"
+                checked={!!filtro('inactivos')}
+                onChange={(e) => poner('inactivos', e.target.checked ? '1' : '')}
+              />
+              Incluir inactivos
+            </label>
+          </>
+        }
+        vacio={
+          lista.datos && (
+            <EstadoVacio
+              icono={Boxes}
+              titulo={
+                q || filtro('estado')
+                  ? 'Sin productos que coincidan'
+                  : 'Ningún producto lleva inventario todavía'
+              }
+              descripcion={
+                q || filtro('estado') ? undefined : (
+                  <>
+                    Actívelo con «Lleva inventario» en <Link to="/productos">Productos</Link> y
+                    cargue su stock inicial aquí.
+                  </>
+                )
+              }
+            />
+          )
+        }
+      />
     </div>
   );
 }
@@ -199,7 +258,7 @@ export function Inventario() {
 export function KardexProducto() {
   const { id } = useParams<{ id: string }>();
   const { emisor } = useEmisor();
-  const escribe = useSesion().puede('catalogo:escribir');
+  const escribe = useSesion().tiene('inventario:sensible');
   const [mas, setMas] = useState<MovimientoInventario[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [registrando, setRegistrando] = useState<'stock_inicial' | 'ajuste' | null>(null);

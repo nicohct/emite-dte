@@ -19,6 +19,8 @@ import {
 } from './claves';
 import { ALCANCES_API_KEY, type AlcanceApiKey, type Principal } from './contexto';
 import { LimitadorIntentos } from './limitador';
+import { ROLES_BASE, ROL_BASE_DE_ROL_ANTIGUO } from '@emite-dte/shared';
+import { concesionDeUsuario, esPermisoDeApiKey } from './permisos';
 
 /** Una sesión vence tras 12 horas sin uso y, en todo caso, 7 días después de iniciada. */
 export const INACTIVIDAD_MS = 12 * 60 * 60 * 1000;
@@ -90,6 +92,7 @@ export class AuthService {
       alcances: fila.alcances.filter((a): a is AlcanceApiKey =>
         (ALCANCES_API_KEY as readonly string[]).includes(a),
       ),
+      permisos: fila.alcances.filter(esPermisoDeApiKey),
     };
   }
 
@@ -97,7 +100,11 @@ export class AuthService {
   async autenticarSesion(token: string): Promise<Principal | null> {
     const sesion = await this.prisma.cliente.sesion.findUnique({
       where: { tokenHash: hashToken(token) },
-      include: { usuario: true },
+      include: {
+        usuario: {
+          include: { rolAsignado: true, emisoresPermitidos: { select: { emisorId: true } } },
+        },
+      },
     });
     const ahora = Date.now();
     if (!sesion || sesion.expiraEn.getTime() <= ahora || !sesion.usuario.activo) return null;
@@ -116,6 +123,9 @@ export class AuthService {
       rol: u.rol,
       sesionId: sesion.id,
       debeCambiarClave: u.debeCambiarClave,
+      concesion: concesionDeUsuario(u.rol, u.rolAsignado),
+      rolNombre: u.rolAsignado?.nombre ?? ROLES_BASE[ROL_BASE_DE_ROL_ANTIGUO[u.rol]].nombre,
+      emisores: u.emisoresPermitidos.length ? u.emisoresPermitidos.map((e) => e.emisorId) : null,
     };
   }
 

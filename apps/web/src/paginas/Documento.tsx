@@ -32,7 +32,10 @@ import { EnviarCorreo } from './EnviarCorreo';
 const CEDIBLES = [33, 34, 52];
 
 export function Documento() {
-  const emite = useSesion().puede('dte:emitir');
+  const sesion = useSesion();
+  const emite = sesion.tiene('ventas:modificar');
+  // Emitir y reenviar al SII son «ventas:sensible» (la API los rechaza sin él).
+  const emiteSii = sesion.tiene('ventas:sensible');
   const navegar = useNavigate();
   const { id = '' } = useParams();
   const dte = useCarga(() => get<DteDetalle>(`/dtes/${id}`), [id]);
@@ -118,7 +121,7 @@ export function Documento() {
       )}
 
       <div className="acciones">
-        {emite && d.estado === 'borrador' && (
+        {emiteSii && d.estado === 'borrador' && (
           <button
             className="primario"
             disabled={!!ocupado}
@@ -214,12 +217,30 @@ export function Documento() {
             )}
           </>
         )}
+        {emite && d.tipoDte === 52 && d.emitido && (
+          <button
+            disabled={!!ocupado}
+            title="Factura con las líneas de esta guía; ahí se pueden sumar otras guías del cliente"
+            onClick={() => navegar(`/emitir?tipo=33&guias=${d.id}`)}
+          >
+            Facturar guía
+          </button>
+        )}
+        {emite && d.items.length > 0 && (
+          <button
+            disabled={!!ocupado}
+            title="Nuevo documento con las mismas líneas y cliente, con fecha de hoy"
+            onClick={() => navegar(`/emitir?duplicar=${d.id}`)}
+          >
+            Duplicar
+          </button>
+        )}
         {emite && d.tieneSobreCliente && d.origen === 'propio' && (
           <button disabled={!!ocupado} onClick={() => setCorreo(true)}>
             {d.enviadoReceptorEn ? 'Reenviar por correo' : 'Enviar por correo'}
           </button>
         )}
-        {emite && (d.estado === 'rechazado' || d.estado === 'emitido') && (
+        {emiteSii && (d.estado === 'rechazado' || d.estado === 'emitido') && (
           <button
             disabled={!!ocupado}
             onClick={() => void accion('reenviar', () => post(`/dtes/${d.id}/reenviar-sii`))}
@@ -464,6 +485,10 @@ export function Documento() {
             <Aviso tipo="alerta">{avisoReferencia(d)}</Aviso>
             <Link className="boton" to={`/emitir?tipo=61&ref=${d.id}&codigo=1`}>
               Nota de crédito que <strong>anula</strong> el documento
+            </Link>
+            <Link className="boton" to={`/emitir?tipo=61&ref=${d.id}&codigo=3&devolucion=1`}>
+              Nota de crédito por <strong>devolución</strong> (elige líneas y cantidades; lo
+              devuelto vuelve al stock)
             </Link>
             <Link className="boton" to={`/emitir?tipo=61&ref=${d.id}&codigo=3`}>
               Nota de crédito que <strong>corrige montos</strong>

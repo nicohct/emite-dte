@@ -65,6 +65,36 @@ export function rangosDelAnio(anio: number, hoy: string): { actual: Rango; anter
   };
 }
 
+/**
+ * Rango de un mes (`AAAA-MM`) o trimestre (`AAAA-T1` a `AAAA-T4`) y el mismo tramo del año
+ * anterior. Si el período está en curso, termina hoy y el anterior en la misma fecha del año
+ * pasado. Devuelve null si el texto no es un período válido.
+ */
+export function rangosDelPeriodo(
+  periodo: string,
+  hoy: string,
+): { anio: number; actual: Rango; anterior: Rango } | null {
+  const mes = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(periodo);
+  const trimestre = /^(\d{4})-T([1-4])$/.exec(periodo);
+  if (!mes && !trimestre) return null;
+  const anio = Number((mes ?? trimestre)![1]);
+  const [m1, m2] = mes
+    ? [Number(mes[2]), Number(mes[2])]
+    : [Number(trimestre![2]) * 3 - 2, Number(trimestre![2]) * 3];
+  const dd = (n: number) => String(n).padStart(2, '0');
+  const ultimo = (a: number, m: number) => new Date(Date.UTC(a, m, 0)).getUTCDate();
+  const desde = `${anio}-${dd(m1)}-01`;
+  let hasta = `${anio}-${dd(m2)}-${dd(ultimo(anio, m2))}`;
+  if (hoy >= desde && hoy < hasta) hasta = hoy;
+  let mesDia = hasta.slice(5);
+  if (mesDia === '02-29') mesDia = '02-28';
+  return {
+    anio,
+    actual: { desde, hasta },
+    anterior: { desde: `${anio - 1}-${dd(m1)}-01`, hasta: `${anio - 1}-${mesDia}` },
+  };
+}
+
 export interface FilaMes extends Montos {
   /** AAAA-MM. */
   mes: string;

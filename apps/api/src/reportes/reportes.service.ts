@@ -12,6 +12,7 @@ import {
   TIPOS_VENTA,
   mesesDelAnio,
   rangosDelAnio,
+  rangosDelPeriodo,
   type FilaMes,
   type MesComparado,
   type Montos,
@@ -41,9 +42,28 @@ export interface ProductoVentas {
   /** Neto de las líneas (las de boleta, sin IVA); sin el descuento global del documento. */
   monto: number;
   ultimaVez: Date;
+  /**
+   * Costo de lo vendido según el kardex (sólo productos que llevan inventario); null si el
+   * producto no lleva inventario. Sólo en el panel.
+   */
+  costo?: number | null;
+}
+
+/** Margen bruto de lo vendido que lleva inventario: venta neta menos su costo según el kardex. */
+export interface MargenVentas {
+  /** Neto de las líneas con productos que llevan inventario (las notas de crédito restan). */
+  ventas: number;
+  /** Costo de las salidas por venta del período, menos lo devuelto o revertido. */
+  costo: number;
+  margen: number;
+  /** Margen sobre la venta, en porcentaje con un decimal; null sin ventas. */
+  porcentaje: number | null;
 }
 
 export interface PanelVentas extends PeriodoReporte {
+  /** El período pedido (`AAAA-MM` o `AAAA-Tn`), o null si es el año. */
+  periodo: string | null;
+  margen: MargenVentas;
   totales: { actual: Montos; anterior: Montos; clientes: number };
   meses: MesComparado[];
   clientes: ClienteVentas[];
@@ -156,42 +176,72 @@ export class ReportesService {
     private readonly emisores: EmisoresService,
   ) {}
 
-  async panel(emisorId: string, anio?: number): Promise<PanelVentas> {
+  async panel(emisorId: string, anio?: number, filtro?: string): Promise<PanelVentas> {
     await this.emisores.obtener(emisorId);
     const hoy = fechaChile();
-    const periodo = this.periodo(anio, hoy);
+    const periodo = (filtro && rangosDelPeriodo(filtro, hoy)) || this.periodo(anio, hoy);
     const { actual } = periodo;
     const sql = this.prisma.cliente;
     const ventas = this.ventas(emisorId);
 
-    const [meses, totales, clientes, nClientes, productos, sinProducto, estados, pendientes] =
-      await Promise.all([
-        this.meses(ventas, periodo.anio),
-        this.tramos<Montos>(Prisma.sql`WITH ventas AS (${ventas})`, VENTAS, MONTOS, periodo),
-        this.clientes(ventas, Prisma.sql`${entre(actual)}`, 10),
-        sql.$queryRaw<Array<{ n: number }>>`
+    const [
+      meses,
+      totales,
+      clientes,
+      nClientes,
+      productos,
+      sinProducto,
+      estados,
+      pendientes,
+      costos,
+      ventasConCosto,
+    ] = await Promise.all([
+      this.meses(ventas, periodo.anio),
+      this.tramos<Montos>(Prisma.sql`WITH ventas AS (${ventas})`, VENTAS, MONTOS, periodo),
+      this.clientes(ventas, Prisma.sql`${entre(actual)}`, 10),
+      sql.$queryRaw<Array<{ n: number }>>`
           WITH ventas AS (${ventas})
           SELECT COUNT(DISTINCT rut)::int AS n FROM ventas WHERE ${entre(actual)}`,
-        this.productos(ventas, Prisma.sql`${entre(actual)}`, 10),
-        sql.$queryRaw<Array<{ monto: number }>>`
+      this.productos(ventas, Prisma.sql`${entre(actual)}`, 10),
+      sql.$queryRaw<Array<{ monto: number }>>`
           WITH ventas AS (${ventas})
           SELECT COALESCE(SUM(${MONTO_LINEA}), 0)::float8 AS monto
           FROM ventas v JOIN dte_items di ON di.dte_id = v.id
           WHERE v.fuente = 'dte' AND di.producto_id IS NULL AND ${entre(actual)}`,
-        sql.$queryRaw<Array<{ estado: string; n: number }>>`
+      sql.$queryRaw<Array<{ estado: string; n: number }>>`
           SELECT estado::text AS estado, COUNT(*)::int AS n FROM dtes
           WHERE emisor_id = ${emisorId}::uuid AND ambiente::text = ${AMBIENTE_VENTAS}
             AND origen = 'propio' AND estado::text NOT IN ('borrador', 'descartado')
             AND ${entre(actual)}
           GROUP BY estado`,
-        sql.dte.count({
-          where: {
-            emisorId,
-            ambiente: AMBIENTE_VENTAS,
-            estado: { in: ['emitido', 'enviado_sii'] },
-          },
-        }),
-      ]);
+      sql.dte.count({
+        where: {
+          emisorId,
+          ambiente: AMBIENTE_VENTAS,
+          estado: { in: ['emitido', 'enviado_sii'] },
+        },
+      }),
+      // Costo de lo vendido: salidas por venta (facturas, boletas y guías que trasladan) y lo que
+      // volvió con notas de crédito o reversos, de los documentos del período.
+      sql.$queryRaw<Array<{ productoId: string; costo: number }>>`
+          SELECT m.producto_id AS "productoId",
+                 COALESCE(SUM(-m.cantidad * m.costo_unitario), 0)::float8 AS costo
+          FROM movimientos_inventario m JOIN dtes d ON d.id = m.dte_id
+          WHERE d.emisor_id = ${emisorId}::uuid AND d.ambiente::text = ${AMBIENTE_VENTAS}
+            AND m.tipo::text IN ('salida_venta', 'reverso', 'devolucion_venta')
+            AND d.fecha_emision BETWEEN ${actual.desde}::date AND ${actual.hasta}::date
+          GROUP BY m.producto_id`,
+      sql.$queryRaw<Array<{ monto: number }>>`
+          WITH ventas AS (${ventas})
+          SELECT COALESCE(SUM(${MONTO_LINEA}), 0)::float8 AS monto
+          FROM ventas v
+            JOIN dte_items di ON di.dte_id = v.id
+            JOIN productos p ON p.id = di.producto_id
+          WHERE v.fuente = 'dte' AND p.controla_stock AND ${entre(actual)}`,
+    ]);
+    const costoDe = new Map(costos.map((c) => [c.productoId, Math.round(c.costo)]));
+    const costoTotal = costos.reduce((a, c) => a + c.costo, 0);
+    const ventaConCosto = Math.round(ventasConCosto[0]?.monto ?? 0);
 
     const porVencer = {
       emisorId,
@@ -220,8 +270,16 @@ export class ReportesService {
       }),
     ]);
 
+    const margen = ventaConCosto - Math.round(costoTotal);
     return {
       ...periodo,
+      periodo: filtro && rangosDelPeriodo(filtro, hoy) ? filtro : null,
+      margen: {
+        ventas: ventaConCosto,
+        costo: Math.round(costoTotal),
+        margen,
+        porcentaje: ventaConCosto !== 0 ? Math.round((margen / ventaConCosto) * 1000) / 10 : null,
+      },
       totales: {
         actual: sinTramo(totales.actual),
         anterior: sinTramo(totales.anterior),
@@ -229,7 +287,7 @@ export class ReportesService {
       },
       meses,
       clientes,
-      productos,
+      productos: productos.map((p) => ({ ...p, costo: costoDe.get(p.productoId) ?? null })),
       lineasSinProducto: sinProducto[0]?.monto ?? 0,
       estados: Object.fromEntries(estados.map((e) => [e.estado, e.n])),
       pendientesSii: pendientes,

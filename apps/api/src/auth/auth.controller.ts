@@ -16,6 +16,12 @@ import { COOKIE_SESION, origenPermitido } from './auth.guard';
 import { AuthService, DURACION_MAXIMA_MS, type SesionIniciada } from './auth.service';
 import { alcancesDe, principalActual, type Principal } from './contexto';
 import { Alcance, Publico } from './decoradores';
+import {
+  MENSAJE_SOLICITUD,
+  RecuperacionService,
+  esquemaRestablecer,
+  esquemaSolicitudRecuperacion,
+} from './recuperacion';
 
 export const esquemaInicio = z.object({
   email: z.string().trim().toLowerCase().email().max(200),
@@ -32,6 +38,7 @@ export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly config: ConfigService,
+    private readonly recuperacion: RecuperacionService,
   ) {}
 
   @Post('iniciar-sesion')
@@ -94,6 +101,43 @@ export class AuthController {
     return describir({ ...p, debeCambiarClave: usuario.debeCambiarClave }, this.conConector());
   }
 
+  /** Si la pantalla de ingreso ofrece «¿Olvidó su contraseña?» (hay correo de salida y PUBLIC_URL). */
+  @Get('recuperar-clave')
+  @Publico()
+  async recuperacionDisponible() {
+    return { disponible: await this.recuperacion.disponible() };
+  }
+
+  /** Pide el enlace de recuperación. Responde lo mismo exista o no la cuenta. */
+  @Post('recuperar-clave')
+  @Publico()
+  @HttpCode(200)
+  solicitarRecuperacion(@Body() cuerpo: unknown, @Req() req: Request) {
+    this.exigirOrigen(req);
+    const datos = validar(esquemaSolicitudRecuperacion, cuerpo);
+    this.recuperacion.solicitar(datos.email, req.ip);
+    return { mensaje: MENSAJE_SOLICITUD };
+  }
+
+  /** Canjea el enlace del correo por una contraseña nueva; cierra todas las sesiones del usuario. */
+  @Post('restablecer-clave')
+  @Publico()
+  @HttpCode(200)
+  async restablecerClave(@Body() cuerpo: unknown, @Req() req: Request) {
+    this.exigirOrigen(req);
+    const datos = validar(esquemaRestablecer, cuerpo);
+    await this.recuperacion.restablecer(datos.token, datos.nueva, req.ip);
+    return { ok: true };
+  }
+
+  private exigirOrigen(req: Request): void {
+    if (!origenPermitido(req, this.config)) {
+      throw new ForbiddenException({
+        error: { code: 'ORIGEN_INVALIDO', message: 'Petición desde un origen no permitido' },
+      });
+    }
+  }
+
   /** Si la sección «Conector» existe (CONECTOR_URL); la UI la muestra sólo a admin. */
   private conConector(): boolean {
     return !!this.config.valores.CONECTOR_URL;
@@ -125,14 +169,22 @@ function describir(p: Principal, conector: boolean) {
   if (p.tipo === 'usuario') {
     return {
       tipo: p.tipo,
-      usuario: { id: p.id, email: p.email, nombre: p.nombre, rol: p.rol },
+      usuario: { id: p.id, email: p.email, nombre: p.nombre, rol: p.rol, rolNombre: p.rolNombre },
       debeCambiarClave: p.debeCambiarClave,
       alcances,
+      /** ADR-033: permisos por área y acción, y empresas que ve (null = todas). */
+      permisos: { todo: p.concesion.todo, lista: p.concesion.permisos },
+      emisores: p.emisores,
       conector: conector && alcances.includes('admin'),
     };
   }
   if (p.tipo === 'api_key') {
-    return { tipo: p.tipo, apiKey: { id: p.id, nombre: p.nombre, emisorId: p.emisorId }, alcances };
+    return {
+      tipo: p.tipo,
+      apiKey: { id: p.id, nombre: p.nombre, emisorId: p.emisorId },
+      alcances,
+      permisos: { todo: false, lista: p.permisos },
+    };
   }
   return { tipo: p.tipo, alcances };
 }

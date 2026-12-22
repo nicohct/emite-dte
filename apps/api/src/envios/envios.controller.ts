@@ -1,6 +1,6 @@
 import { Controller, Get, HttpCode, NotFoundException, Param, Post, Query } from '@nestjs/common';
-import { Alcance } from '../auth/decoradores';
-import { emisorAcotado, exigirEmisor } from '../auth/contexto';
+import { Alcance, Permiso } from '../auth/decoradores';
+import { condicionEmisor, emisoresPermitidos, exigirEmisor } from '../auth/contexto';
 import { ColaService, PrismaService } from '../comun/comun.module';
 import { esperaEstado, listarPendientes } from './pendientes';
 
@@ -12,10 +12,11 @@ export class EnviosController {
   ) {}
 
   @Get()
+  @Permiso('ventas:ver')
   @Alcance('dte:leer')
   listar(@Query('emisorId') emisorId?: string) {
     return this.prisma.cliente.envioSii.findMany({
-      where: { emisorId: emisorAcotado() ?? emisorId },
+      where: { emisorId: condicionEmisor(emisorId) },
       orderBy: { createdAt: 'desc' },
       take: 100,
       select: {
@@ -40,10 +41,12 @@ export class EnviosController {
    * reencola a los 30 minutos si tiene menos de 7 días).
    */
   @Get('pendientes')
+  @Permiso('ventas:ver')
   @Alcance('dte:leer')
   async pendientes(@Query('emisorId') emisorId?: string) {
     const ahora = Date.now();
-    const filas = await listarPendientes(this.prisma.cliente, emisorAcotado() ?? emisorId);
+    if (emisorId) exigirEmisor(emisorId);
+    const filas = await listarPendientes(this.prisma.cliente, emisorId ?? emisoresPermitidos());
     return filas.map((p) => ({
       ...p,
       horas: Math.floor((ahora - p.emitidoEn.getTime()) / 3600_000),
@@ -52,6 +55,7 @@ export class EnviosController {
   }
 
   @Get(':id')
+  @Permiso('ventas:ver')
   @Alcance('dte:leer')
   async obtener(@Param('id') id: string) {
     const envio = await this.prisma.cliente.envioSii.findUnique({
@@ -65,6 +69,7 @@ export class EnviosController {
 
   /** Fuerza una consulta de estado ahora (encola el trabajo sin espera). */
   @Post(':id/consultar-estado')
+  @Permiso('ventas:modificar')
   @Alcance('dte:emitir')
   @HttpCode(202)
   async consultar(@Param('id') id: string) {

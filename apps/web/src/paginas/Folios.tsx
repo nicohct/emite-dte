@@ -13,6 +13,7 @@ import type {
   TareaSii,
 } from '../tipos';
 import { FichaTarea, TIMBRAJE_INCIERTO } from './TraerSii';
+import { useConfirmar } from '../ui/confirmacion';
 
 /** Umbrales de alerta (docs/03, observabilidad): los mismos del aviso por correo del worker. */
 const POCOS_FOLIOS = UMBRALES_AVISO.pocosFolios;
@@ -24,7 +25,7 @@ type Tramo = { tipoDte: number; desde: number; hasta: number };
 
 export function Folios() {
   const { emisor } = useEmisor();
-  const admin = useSesion().puede('admin');
+  const admin = useSesion().tiene('configuracion:sensible');
   const folios = useCarga(() => get<ResumenFolios[]>(`/emisores/${emisor.id}/folios`), [emisor.id]);
   const certs = useCarga(
     () => get<Certificado[]>(`/emisores/${emisor.id}/certificados`),
@@ -284,6 +285,7 @@ function Continuidad({
   version: number;
   alAnularSii: (t: Tramo) => void;
 }) {
+  const confirmar = useConfirmar();
   const datos = useCarga(
     () => get<ContinuidadFolios[]>(`/emisores/${emisorId}/folios/continuidad`),
     [emisorId, version],
@@ -296,9 +298,11 @@ function Continuidad({
   const quitar = async (h: HuecoFolios) => {
     if (!h.anulacion) return;
     if (
-      !window.confirm(
-        `¿Quitar el registro de anulación de los folios ${rango(h.desde, h.hasta)}? En el SII siguen anulados; esto sólo corrige el registro de Emite DTE.`,
-      )
+      !(await confirmar({
+        titulo: `¿Quitar el registro de anulación de los folios ${rango(h.desde, h.hasta)}?`,
+        descripcion: 'En el SII siguen anulados; esto sólo corrige el registro de Emite DTE.',
+        confirmar: 'Quitar registro',
+      }))
     )
       return;
     setError(null);
@@ -531,6 +535,7 @@ function PedirFolios({
   alLanzar: () => void;
   alAnular: (t: Tramo) => void;
 }) {
+  const confirmar = useConfirmar();
   const [tipoDte, setTipoDte] = useState(tipoInicial);
   const [consulta, setConsulta] = useState<FoliosSii | null>(null);
   const [cantidad, setCantidad] = useState('');
@@ -557,9 +562,11 @@ function PedirFolios({
     const n = Number(cantidad);
     if (!n) return;
     if (
-      !window.confirm(
-        `Se pedirán ${n} folios de ${nombreTipo(tipoDte)} en ${NOMBRE_AMBIENTE[ambiente]}. El SII los timbra al instante y no se devuelven: sólo se anulan. ¿Continuar?`,
-      )
+      !(await confirmar({
+        titulo: `¿Pedir ${n} folios de ${nombreTipo(tipoDte)}?`,
+        descripcion: `Se piden en ${NOMBRE_AMBIENTE[ambiente]}. El SII los timbra al instante y no se devuelven: sólo se anulan.`,
+        confirmar: 'Pedir folios',
+      }))
     )
       return;
     setOcupado('pidiendo');
@@ -727,6 +734,7 @@ function FormAnularSii({
   tramo: Tramo;
   alLanzar: () => void;
 }) {
+  const confirmar = useConfirmar();
   const [motivo, setMotivo] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
@@ -737,9 +745,12 @@ function FormAnularSii({
 
   const anular = async () => {
     if (
-      !window.confirm(
-        `Se anularán en ${NOMBRE_AMBIENTE[ambiente]} ${cantidad} folio(s) de ${nombreTipo(tramo.tipoDte)}: ${rango(tramo.desde, tramo.hasta)}. No se puede deshacer. ¿Continuar?`,
-      )
+      !(await confirmar({
+        titulo: `¿Anular ${cantidad} folio(s) de ${nombreTipo(tramo.tipoDte)}?`,
+        descripcion: `Se anulan en ${NOMBRE_AMBIENTE[ambiente]} los folios ${rango(tramo.desde, tramo.hasta)}. No se puede deshacer.`,
+        confirmar: 'Anular folios',
+        peligro: true,
+      }))
     )
       return;
     setOcupado(true);

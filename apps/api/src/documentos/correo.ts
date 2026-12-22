@@ -1,15 +1,16 @@
 import type { Dte, Emisor, PrismaClient } from '@emite-dte/database';
 import { TIPOS_DTE, formatearRut } from '@emite-dte/shared';
-import nodemailer, { type Transporter } from 'nodemailer';
+import type { Transporter } from 'nodemailer';
+import {
+  SIN_CORREO,
+  salidaFija,
+  transporteSmtp,
+  type ConfigSmtp,
+  type ObtenerSalida,
+} from '../correo/salida';
 import type { DocumentosService } from './documentos.service';
 
-export interface ConfigSmtp {
-  host?: string;
-  port: number;
-  user?: string;
-  pass?: string;
-  from?: string;
-}
+export { transporteSmtp, type ConfigSmtp } from '../correo/salida';
 
 export interface OpcionesCorreo {
   /** Destinatarios explícitos; si no vienen, el correo DTE del receptor. */
@@ -97,17 +98,25 @@ export function destinatariosPorOmision(activos: string[], delDocumento?: string
 }
 
 export class CorreoService {
-  private transporte?: Transporter;
+  private readonly fuente: ObtenerSalida;
 
+  /**
+   * `smtp`: el correo de salida vigente (`FuenteCorreo`: el de la app o, sin él, el del .env) o un
+   * servidor fijo (pruebas).
+   */
   constructor(
     private readonly prisma: PrismaClient,
     private readonly documentos: DocumentosService,
-    private readonly smtp: ConfigSmtp,
+    smtp: ConfigSmtp | ObtenerSalida,
     crearTransporte?: (smtp: ConfigSmtp) => Transporter,
   ) {
-    if (smtp.host) {
-      this.transporte = (crearTransporte ?? transporteSmtp)(smtp);
-    }
+    this.fuente = 'actual' in smtp ? smtp : salidaFija(smtp, crearTransporte ?? transporteSmtp);
+  }
+
+  /** Transporte y remitente vigentes; sin ambos, el correo se omite. */
+  private async salida(): Promise<{ transporte: Transporter; from: string } | null> {
+    const s = await this.fuente.actual();
+    return s.transporter && s.from ? { transporte: s.transporter, from: s.from } : null;
   }
 
   async enviarDte(dteId: string, opciones: OpcionesCorreo = {}): Promise<ResultadoCorreo> {
@@ -141,15 +150,14 @@ export class CorreoService {
           snapshot.correo,
         );
     if (para.length === 0) return this.omitir(dteId, 'El receptor no tiene correo DTE');
-    if (!this.transporte || !this.smtp.from) {
-      return this.omitir(dteId, 'SMTP no configurado (SMTP_HOST y SMTP_FROM)');
-    }
+    const salida = await this.salida();
+    if (!salida) return this.omitir(dteId, SIN_CORREO);
 
     const mensaje = armarMensaje(dte, dte.emisor);
     const pdf = await this.documentos.pdf(dteId);
     try {
-      const info = (await this.transporte.sendMail({
-        from: { name: dte.emisor.razonSocial, address: this.smtp.from },
+      const info = (await salida.transporte.sendMail({
+        from: { name: dte.emisor.razonSocial, address: salida.from },
         to: para,
         ...(dte.emisor.email ? { replyTo: dte.emisor.email } : {}),
         subject: mensaje.asunto,
@@ -175,6 +183,32 @@ export class CorreoService {
       await this.evento(dteId, 'correo_error', { para, error: texto.slice(0, 500) });
       throw error;
     }
+  }
+
+  /**
+   * Un correo ya armado (estado de cuenta, recordatorio de cobro), desde la casilla del sistema con
+   * respuesta a la del emisor. Sin SMTP lo omite y lo dice.
+   */
+  async enviarMensaje(m: {
+    emisorId: string;
+    para: string[];
+    asunto: string;
+    texto: string;
+    html: string;
+  }): Promise<ResultadoCorreo> {
+    if (m.para.length === 0) return { enviado: false, motivo: 'Sin destinatarios' };
+    const salida = await this.salida();
+    if (!salida) return { enviado: false, motivo: SIN_CORREO };
+    const emisor = await this.prisma.emisor.findUniqueOrThrow({ where: { id: m.emisorId } });
+    const info = (await salida.transporte.sendMail({
+      from: { name: emisor.razonSocial, address: salida.from },
+      to: m.para,
+      ...(emisor.email ? { replyTo: emisor.email } : {}),
+      subject: m.asunto,
+      text: m.texto,
+      html: m.html,
+    })) as { messageId: string };
+    return { enviado: true, para: m.para, messageId: info.messageId };
   }
 
   /**
@@ -212,9 +246,8 @@ export class CorreoService {
       return { enviado: false, motivo };
     };
     if (para.length === 0) return omitir('El cliente no tiene correo');
-    if (!this.transporte || !this.smtp.from) {
-      return omitir('SMTP no configurado (SMTP_HOST y SMTP_FROM)');
-    }
+    const salida = await this.salida();
+    if (!salida) return omitir(SIN_CORREO);
     const pdf = await this.documentos.pdfCotizacion(c.id);
     const fecha = c.fechaEmision.toISOString().slice(0, 10).split('-').reverse().join('-');
     const vigente = c.vigenteHasta
@@ -232,8 +265,8 @@ export class CorreoService {
       ...[c.emisor.email, c.emisor.telefono].filter((v): v is string => !!v),
     ];
     try {
-      const info = (await this.transporte.sendMail({
-        from: { name: c.emisor.razonSocial, address: this.smtp.from },
+      const info = (await salida.transporte.sendMail({
+        from: { name: c.emisor.razonSocial, address: salida.from },
         to: para,
         ...(c.emisor.email ? { replyTo: c.emisor.email } : {}),
         subject: `Cotización N° ${c.numero} - ${c.emisor.razonSocial}`,
@@ -305,9 +338,8 @@ export class CorreoService {
       return { enviado: false, motivo };
     };
     if (para.length === 0) return omitir('El proveedor no tiene correo');
-    if (!this.transporte || !this.smtp.from) {
-      return omitir('SMTP no configurado (SMTP_HOST y SMTP_FROM)');
-    }
+    const salida = await this.salida();
+    if (!salida) return omitir(SIN_CORREO);
     const pdf = await this.documentos.pdfOrdenCompra(o.id);
     const fecha = o.fechaEmision.toISOString().slice(0, 10).split('-').reverse().join('-');
     const entrega = o.fechaEntrega
@@ -326,8 +358,8 @@ export class CorreoService {
       ...[o.emisor.email, o.emisor.telefono].filter((v): v is string => !!v),
     ];
     try {
-      const info = (await this.transporte.sendMail({
-        from: { name: o.emisor.razonSocial, address: this.smtp.from },
+      const info = (await salida.transporte.sendMail({
+        from: { name: o.emisor.razonSocial, address: salida.from },
         to: para,
         ...(o.emisor.email ? { replyTo: o.emisor.email } : {}),
         subject: `Orden de compra N° ${o.numero} - ${o.emisor.razonSocial}`,
@@ -381,13 +413,4 @@ export class CorreoService {
       data: { dteId, tipo, actorTipo: 'sistema', payload: payload as object },
     });
   }
-}
-
-export function transporteSmtp(smtp: ConfigSmtp): Transporter {
-  return nodemailer.createTransport({
-    host: smtp.host,
-    port: smtp.port,
-    secure: smtp.port === 465,
-    ...(smtp.user ? { auth: { user: smtp.user, pass: smtp.pass } } : {}),
-  });
 }

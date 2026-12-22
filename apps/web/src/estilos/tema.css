@@ -1,0 +1,237 @@
+/*
+ * Base visual de Emite DTE: Tailwind CSS v4 con tokens de diseño.
+ *
+ * Capas de Tailwind, de menor a mayor prioridad: theme → base → components → utilities.
+ * - Sin el preflight de Tailwind: el CSS anterior (estilos.css, en la capa `base`) sigue mandando
+ *   en las pantallas que aún no se migran, y una clase utilitaria siempre le gana.
+ * - Los colores salen de tokens con valor claro y oscuro; los nombres antiguos (--fondo,
+ *   --acento…) apuntan a ellos, así las pantallas antiguas siguen el tema elegido.
+ * - Tema: clase `dark` o `light` en <html> (tema.ts); sin clase, el del sistema.
+ */
+/* Orden de las capas: debe ir antes que todo (Tailwind no lo infiere de los @import sueltos). */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+@import '@fontsource-variable/inter';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --radius: 0.5rem;
+
+  --background: #f6f7f9;
+  --foreground: #1f2937;
+  --card: #ffffff;
+  --card-foreground: #1f2937;
+  --popover: #ffffff;
+  --popover-foreground: #1f2937;
+  --muted: #eef2f7;
+  --muted-foreground: #6b7280;
+  --border: #e2e5ea;
+  --input: #d5dae1;
+  --ring: #1d4ed8;
+  --primary: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --secondary: #eef2f7;
+  --secondary-foreground: #1f2937;
+  --accent: #e8eefc;
+  --accent-foreground: #1d4ed8;
+  --destructive: #b91c1c;
+  --destructive-soft: #fdecec;
+  --success: #15803d;
+  --success-soft: #e7f6ec;
+  --warning: #92400e;
+  --warning-soft: #fdf4e3;
+  --sidebar: #111827;
+  --sidebar-foreground: #d1d5db;
+  --sidebar-accent: #1f2937;
+  --sidebar-border: #1f2937;
+  /* Series de los gráficos (validadas con daltonismo contra cada superficie). */
+  --chart-1: #2a78d6;
+  --chart-2: #eb6834;
+
+  color-scheme: light;
+}
+
+/* Oscuro: elegido (`.dark`) o del sistema cuando no se eligió nada (`:root` sin `.light`). */
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --background: #0b1220;
+    --foreground: #e5e7eb;
+    --card: #111a2c;
+    --card-foreground: #e5e7eb;
+    --popover: #111a2c;
+    --popover-foreground: #e5e7eb;
+    --muted: #18233a;
+    --muted-foreground: #9aa4b2;
+    --border: #263248;
+    --input: #33415c;
+    --ring: #60a5fa;
+    --primary: #60a5fa;
+    --primary-foreground: #0b1220;
+    --secondary: #18233a;
+    --secondary-foreground: #e5e7eb;
+    --accent: #172a4a;
+    --accent-foreground: #93c5fd;
+    --destructive: #f87171;
+    --destructive-soft: #3a1717;
+    --success: #4ade80;
+    --success-soft: #12301e;
+    --warning: #fbbf24;
+    --warning-soft: #33280f;
+    --sidebar: #060b16;
+    --sidebar-foreground: #d1d5db;
+    --sidebar-accent: #111a2c;
+    --sidebar-border: #111a2c;
+    --chart-1: #3987e5;
+    --chart-2: #d95926;
+    color-scheme: dark;
+  }
+}
+:root.dark {
+  --background: #0b1220;
+  --foreground: #e5e7eb;
+  --card: #111a2c;
+  --card-foreground: #e5e7eb;
+  --popover: #111a2c;
+  --popover-foreground: #e5e7eb;
+  --muted: #18233a;
+  --muted-foreground: #9aa4b2;
+  --border: #263248;
+  --input: #33415c;
+  --ring: #60a5fa;
+  --primary: #60a5fa;
+  --primary-foreground: #0b1220;
+  --secondary: #18233a;
+  --secondary-foreground: #e5e7eb;
+  --accent: #172a4a;
+  --accent-foreground: #93c5fd;
+  --destructive: #f87171;
+  --destructive-soft: #3a1717;
+  --success: #4ade80;
+  --success-soft: #12301e;
+  --warning: #fbbf24;
+  --warning-soft: #33280f;
+  --sidebar: #060b16;
+  --sidebar-foreground: #d1d5db;
+  --sidebar-accent: #111a2c;
+  --sidebar-border: #111a2c;
+  --chart-1: #3987e5;
+  --chart-2: #d95926;
+  color-scheme: dark;
+}
+
+/* Nombres del CSS anterior → tokens. Se borran cuando la última pantalla deje de usarlos. */
+:root {
+  --fondo: var(--background);
+  --superficie: var(--card);
+  --texto: var(--foreground);
+  --tenue: var(--muted-foreground);
+  --borde: var(--border);
+  --acento: var(--primary);
+  --acento-texto: var(--primary-foreground);
+  --acento-suave: var(--accent);
+  --error: var(--destructive);
+  --error-suave: var(--destructive-soft);
+  --ok: var(--success);
+  --ok-suave: var(--success-soft);
+  --alerta: var(--warning);
+  --alerta-suave: var(--warning-soft);
+  --info-suave: var(--muted);
+  --lateral: var(--sidebar);
+  --lateral-texto: var(--sidebar-foreground);
+  --radio: var(--radius);
+  --serie-1: var(--chart-1);
+  --serie-2: var(--chart-2);
+}
+
+@theme inline {
+  --font-sans: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  :root {
+    font-family: var(--font-sans);
+    font-size: 15px;
+    color: var(--foreground);
+    background: var(--background);
+  }
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+}
+
+/*
+ * Lo nuevo va dentro de un elemento con la clase `ui` (el marco, las pantallas y piezas de src/ui
+ * y sus ventanas). Sin el preflight de Tailwind, el CSS anterior (estilos.css) les pondría viñetas
+ * a las listas, subrayado a los enlaces y fondo y borde a los botones. Esta capa le gana a `base`
+ * (donde vive lo anterior) y pierde contra las utilitarias, así cada clase sigue mandando.
+ */
+@layer components {
+  .ui :where(ul, ol) {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .ui :where(h1, h2, h3, h4, p, dl, dd, figure) {
+    margin: 0;
+  }
+  .ui :where(a) {
+    color: inherit;
+    text-decoration: none;
+  }
+  .ui :where(button) {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+  }
+  .ui :where(input, select, textarea) {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+  }
+  .ui :where(kbd) {
+    font-family: inherit;
+  }
+}

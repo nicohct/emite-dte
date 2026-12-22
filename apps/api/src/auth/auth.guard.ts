@@ -11,14 +11,15 @@ import type { Request } from 'express';
 import { ConfigService } from '../comun/config.service';
 import { AuthService } from './auth.service';
 import { leerCookie } from './claves';
-import { contextoActual, tieneAlcance, type Alcance, type Principal } from './contexto';
-import { CLAVE_ALCANCE, CLAVE_PUBLICO } from './decoradores';
+import type { Permiso } from '@emite-dte/shared';
+import { autorizado, contextoActual, type Alcance, type Principal } from './contexto';
+import { CLAVE_ALCANCE, CLAVE_PERMISO, CLAVE_PUBLICO } from './decoradores';
 
 export const COOKIE_SESION = 'emite_sesion';
 
 /**
  * Guard global. Autentica con `Authorization: Bearer` (API key de emisor o API_KEY_ADMIN) o con la
- * cookie de sesión, exige los alcances de la ruta (`@Alcance`, admin si no se declaró) y, para una
+ * cookie de sesión, exige el permiso de la ruta (`@Permiso`; ver `autorizado`) y, para una
  * API key, acota la petición a su emisor: un `emisorId` distinto en la ruta, el query o el cuerpo
  * se rechaza, y si falta se completa con el de la clave.
  */
@@ -66,15 +67,24 @@ export class AutenticacionGuard implements CanActivate {
         error: { code: 'CAMBIAR_CLAVE', message: 'Debe cambiar su contraseña temporal' },
       });
     }
-    if (!tieneAlcance(principal, requeridos)) {
+    const permisos = this.reflector.getAllAndOverride<Permiso[] | undefined>(
+      CLAVE_PERMISO,
+      destinos,
+    );
+    if (!autorizado(principal, requeridos, permisos)) {
       throw new ForbiddenException({
         error: {
           code: 'SIN_PERMISO',
-          message: `Esta acción requiere ${requeridos.join(', ')}`,
+          message: permisos
+            ? `Esta acción requiere el permiso ${permisos.join(' o ')}`
+            : 'Esta acción es sólo para administradores',
         },
       });
     }
     if (principal.tipo === 'api_key') acotarAlEmisor(req, principal.emisorId);
+    if (principal.tipo === 'usuario' && principal.emisores) {
+      verificarEmisores(req, principal.emisores);
+    }
     return true;
   }
 
@@ -137,5 +147,34 @@ function acotarAlEmisor(req: Request, emisorId: string): void {
     const objeto = cuerpo as Record<string, unknown>;
     if (objeto.emisorId !== undefined && objeto.emisorId !== emisorId) throw noPermitido();
     if (req.method.toUpperCase() === 'POST') objeto.emisorId = emisorId;
+  }
+}
+
+/**
+ * Usuario limitado a algunas empresas (ADR-033): un `emisorId` de otra en la ruta responde 404 y
+ * en el query o el cuerpo 403. Sin `emisorId` no se completa (puede ver varias): los servicios
+ * acotan sus listados con `condicionEmisor` y sus fichas con `exigirEmisor`.
+ */
+function verificarEmisores(req: Request, permitidos: readonly string[]): void {
+  const params = req.params as Record<string, string | undefined>;
+  if (params.emisorId && !permitidos.includes(params.emisorId)) {
+    throw new NotFoundException({
+      error: {
+        code: 'NO_ENCONTRADO',
+        message: 'El recurso no existe o no pertenece a este emisor',
+      },
+    });
+  }
+  const pedidos = [(req.query as Record<string, unknown>).emisorId];
+  const cuerpo = req.body as unknown;
+  if (cuerpo && typeof cuerpo === 'object' && !Array.isArray(cuerpo) && !Buffer.isBuffer(cuerpo)) {
+    pedidos.push((cuerpo as Record<string, unknown>).emisorId);
+  }
+  for (const pedido of pedidos) {
+    if (pedido !== undefined && (typeof pedido !== 'string' || !permitidos.includes(pedido))) {
+      throw new ForbiddenException({
+        error: { code: 'EMISOR_NO_PERMITIDO', message: 'No tiene acceso a esta empresa' },
+      });
+    }
   }
 }

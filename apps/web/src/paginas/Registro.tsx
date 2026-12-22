@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, get, mensajeDeError, post } from '../api';
 import { Aviso, Campo, Cargando } from '../componentes';
 import { TIPO_CORTO, fecha, fechaHora, numero, pesos, rut } from '../formato';
@@ -89,8 +89,14 @@ const sumar = (xs: TotalesTipoRcv[], k: keyof TotalesTipoRcv): number =>
  */
 export function Registro() {
   const { emisor } = useEmisor();
-  const { puede } = useSesion();
-  const [periodo, setPeriodo] = useState(mesAnterior(mesActual()));
+  const { tiene } = useSesion();
+  // ?periodo= llega desde «Cerrar mes».
+  const [params] = useSearchParams();
+  const [periodo, setPeriodo] = useState(
+    /^\d{4}-\d{2}$/.test(params.get('periodo') ?? '')
+      ? params.get('periodo')!
+      : mesAnterior(mesActual()),
+  );
   const [pestana, setPestana] = useState<'ventas' | 'compras' | 'iva'>('ventas');
   const [version, setVersion] = useState(0);
   const [subiendo, setSubiendo] = useState(false);
@@ -149,7 +155,7 @@ export function Registro() {
               </a>
             </>
           )}
-          {puede('admin') && (
+          {tiene('finanzas:sensible') && (
             <button
               onClick={() => void traerTotales()}
               disabled={lanzando}
@@ -158,7 +164,7 @@ export function Registro() {
               Traer totales del SII
             </button>
           )}
-          {puede('dte:emitir') && (
+          {tiene('finanzas:crear') && (
             <button className="primario" onClick={() => setSubiendo((s) => !s)}>
               Subir CSV del SII
             </button>
@@ -629,7 +635,7 @@ function TablaDocumentos({
   estado: EstadoRcv;
 }) {
   const { emisor } = useEmisor();
-  const { puede } = useSesion();
+  const { tiene } = useSesion();
   const [q, setQ] = useState('');
   const [cuadratura, setCuadratura] = useState<CuadraturaRcv | ''>('');
   const [cursor, setCursor] = useState<string | null>(null);
@@ -679,7 +685,7 @@ function TablaDocumentos({
         {compras && cuadratura === 'solo_sii' && (
           <span className="tenue">
             No están en la bandeja: llegan por la casilla de intercambio o{' '}
-            {puede('admin') ? (
+            {tiene('administracion:modificar', 'finanzas:sensible') ? (
               <Link to="/traer-sii">se traen del SII →</Link>
             ) : (
               'un administrador los trae del SII'
@@ -834,7 +840,7 @@ function PestanaIva({
   alCambiar: () => void;
 }) {
   const { emisor } = useEmisor();
-  const { puede } = useSesion();
+  const { tiene } = useSesion();
   const calculo = useCarga(
     () => get<CalculoIva>(`/registro/${periodo}/iva?emisorId=${emisor.id}`),
     [periodo, emisor.id, datos],
@@ -926,10 +932,12 @@ function PestanaIva({
               </ul>
             </details>
           </section>
-          {puede('dte:emitir') && (
+          {tiene('finanzas:modificar') && (
             <FormularioF29 periodo={periodo} f29={datos.f29} alGuardar={alCambiar} />
           )}
-          {puede('dte:emitir') && <FormularioConfig config={datos.config} alGuardar={alCambiar} />}
+          {tiene('finanzas:modificar') && (
+            <FormularioConfig config={datos.config} alGuardar={alCambiar} />
+          )}
         </>
       )}
     </div>

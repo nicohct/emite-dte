@@ -96,8 +96,30 @@ export const Usuario = z
     bloqueadoHasta: nulo(instante),
     ultimoAcceso: nulo(instante),
     createdAt: instante,
+    rolId: nulo(uuid).optional().openapi({
+      description: 'ADR-033: rol de la matriz; null = el rol base equivalente a `rol`',
+    }),
+    rolNombre: z.string().optional(),
+    emisorIds: z
+      .array(uuid)
+      .nullable()
+      .optional()
+      .openapi({ description: 'Empresas que puede ver; null = todas' }),
   })
   .openapi('Usuario');
+
+export const Rol = z
+  .object({
+    id: uuid,
+    clave: z.string().nullable(),
+    nombre: z.string(),
+    descripcion: z.string(),
+    todo: z.boolean(),
+    permisos: z.array(z.string()),
+    base: z.boolean().openapi({ description: 'Viene con la instalación y no se edita' }),
+    usuarios: z.number().int(),
+  })
+  .openapi('Rol');
 
 export const Sesion = z
   .object({ usuario: Usuario, expiraEn: instante })
@@ -109,9 +131,22 @@ export const Yo = z
   .discriminatedUnion('tipo', [
     z.object({
       tipo: z.literal('usuario'),
-      usuario: z.object({ id: uuid, email: z.string(), nombre: z.string(), rol }),
+      usuario: z.object({
+        id: uuid,
+        email: z.string(),
+        nombre: z.string(),
+        rol,
+        rolNombre: z.string().optional(),
+      }),
       debeCambiarClave: z.boolean(),
       alcances: z.array(alcance),
+      permisos: z
+        .object({ todo: z.boolean(), lista: z.array(z.string()) })
+        .openapi({ description: 'ADR-033: permisos por área y acción de su rol («área:acción»)' }),
+      emisores: z
+        .array(uuid)
+        .nullable()
+        .openapi({ description: 'Empresas que puede ver; null = todas las de la instalación' }),
       conector: z.boolean().openapi({
         description: 'Admin con conector configurado (`CONECTOR_URL`): la UI muestra «Conector»',
       }),
@@ -120,6 +155,7 @@ export const Yo = z
       tipo: z.literal('api_key'),
       apiKey: z.object({ id: uuid, nombre: z.string(), emisorId: uuid }),
       alcances: z.array(alcance),
+      permisos: z.object({ todo: z.boolean(), lista: z.array(z.string()) }),
     }),
     z.object({ tipo: z.literal('admin'), alcances: z.array(alcance) }),
   ])
@@ -154,13 +190,68 @@ export const UsuarioCreado = z
 
 export const ClaveTemporal = z.object({ claveTemporal: z.string() }).openapi('ClaveTemporal');
 
+export const RecuperacionDisponible = z
+  .object({ disponible: z.boolean() })
+  .openapi('RecuperacionDisponible');
+
+export const SolicitudRecuperacion = z
+  .object({ mensaje: z.string() })
+  .openapi('SolicitudRecuperacion');
+
+export const Ok = z.object({ ok: z.literal(true) }).openapi('Ok');
+
+const origenCorreo = z.enum(['app', 'env', 'ninguno']);
+
+export const EstadoCorreoSalida = z
+  .object({
+    origen: origenCorreo,
+    app: nulo(
+      z.object({
+        activo: z.boolean(),
+        host: z.string(),
+        puerto: z.number().int(),
+        seguridad: z.enum(['auto', 'ssl', 'starttls']),
+        usuario: nulo(z.string()),
+        tieneClave: z.boolean(),
+        remitente: z.string(),
+        nombreRemitente: nulo(z.string()),
+        avisosPara: z.array(z.string()),
+        verificadoEn: nulo(instante),
+        ultimoError: nulo(z.string()),
+        actualizadoPor: nulo(z.string()),
+        updatedAt: instante,
+      }),
+    ),
+    env: z.object({
+      configurado: z.boolean(),
+      host: nulo(z.string()),
+      puerto: z.number().int(),
+      remitente: nulo(z.string()),
+      avisosPara: z.array(z.string()),
+    }),
+    recuperacion: z.object({ disponible: z.boolean(), motivo: nulo(z.string()) }),
+    cifrado: z.boolean(),
+  })
+  .openapi('EstadoCorreoSalida');
+
+export const PruebaCorreo = z
+  .object({
+    enviado: z.boolean(),
+    para: z.string().optional(),
+    error: z.string().optional(),
+    origen: origenCorreo,
+  })
+  .openapi('PruebaCorreo');
+
 export const ApiKey = z
   .object({
     id: uuid,
     emisorId: uuid,
     nombre: z.string(),
     prefijo: z.string().openapi({ example: 'edte_3kQ9' }),
-    alcances: z.array(z.enum(ALCANCES_API_KEY)),
+    alcances: z.array(z.string()).openapi({
+      description: 'Alcances antiguos o permisos de la matriz «área:acción» (ADR-033)',
+    }),
     activo: z.boolean(),
     ultimoUsoEn: nulo(instante),
     ultimoUsoIp: nulo(z.string()),
@@ -209,6 +300,12 @@ export const Emisor = z
         ).optional(),
       })
       .openapi({ description: 'IVA del F29 (ADR-024); vacío mientras no se configure' }),
+    condicionesCotizacion: nulo(z.string()).openapi({
+      description: 'Condiciones que una cotización nueva propone por omisión',
+    }),
+    vigenciaCotizacionDias: nulo(z.number().int()).openapi({
+      description: 'Días de vigencia que una cotización nueva propone (sin esto, 30)',
+    }),
     createdAt: instante,
     updatedAt: instante,
   })
@@ -420,6 +517,15 @@ export const Producto = z
     costoPromedio: z
       .number()
       .openapi({ description: 'Costo promedio ponderado por unidad, en pesos' }),
+    marca: nulo(z.string()),
+    codigoBarras: nulo(z.string()).openapi({
+      description: 'GTIN (EAN-8, UPC, EAN-13 o DUN-14): va al SII como segundo CdgItem',
+    }),
+    stockMinimo: nulo(z.number()).openapi({
+      description: 'Bajo este stock aparece en «Por reponer»',
+    }),
+    proveedorPreferidoId: nulo(uuid),
+    tieneFoto: z.boolean().openapi({ description: 'La foto se lee en `GET /productos/{id}/foto`' }),
     uso: z
       .object({
         documentos: z.number().int(),
@@ -443,6 +549,13 @@ export const GrupoDuplicados = z
     productos: z.array(Producto),
   })
   .openapi('GrupoDuplicados');
+
+export const CategoriaProductos = z
+  .object({
+    categoria: z.string(),
+    productos: z.number().int().openapi({ description: 'Productos no fusionados que la usan' }),
+  })
+  .openapi('CategoriaProductos');
 
 export const ResultadoFusion = z
   .object({
@@ -778,6 +891,10 @@ export const Recibido = z
     siiConsultadoEn: nulo(instante),
     proveedorId: nulo(uuid),
     ordenCompraId: nulo(uuid).openapi({ description: 'Orden de compra nuestra que cubre' }),
+    fechaVencimiento: nulo(dia).openapi({
+      description: 'Vencimiento del pago al proveedor; sin él, se cuenta desde la emisión',
+    }),
+    categoriaGasto: nulo(z.string()).openapi({ description: 'Para clasificar el egreso' }),
     createdAt: instante,
     updatedAt: instante,
   })
@@ -879,6 +996,10 @@ export const Dte = z
     /** Unidad del SII guardada al emitir; null en el historial importado. */
     oficinaSii: nulo(z.string()),
     cotizacionId: nulo(uuid).openapi({ description: 'Cotización desde la que se facturó' }),
+    devuelveStock: z.boolean().openapi({
+      description:
+        'Nota de crédito por devolución: al emitirse, sus líneas con inventario vuelven al stock',
+    }),
     cotizacion: nulo(z.object({ id: uuid, numero: z.number().int() })).openapi({
       description: 'Número de la cotización de origen, si la hay',
     }),
@@ -1338,6 +1459,38 @@ export const OrdenCompraDetalle = OrdenCompra.extend({
   }),
 }).openapi('OrdenCompraDetalle');
 
+export const PropuestaOrdenDesdeRecibido = z
+  .object({
+    simulado: z.literal(true),
+    proveedor: z.object({ id: nulo(uuid), rut: z.string(), razonSocial: z.string() }),
+    fecha: dia,
+    montoTotal: z.number().int(),
+    lineas: z.array(
+      z.object({
+        nroLinea: z.number().int(),
+        codigo: nulo(z.string()),
+        nombre: z.string(),
+        cantidad: z.number(),
+        unidad: nulo(z.string()),
+        precioUnitario: z.number(),
+        descuentoPorcentaje: nulo(z.number()),
+        exento: z.boolean(),
+        productoId: nulo(uuid),
+        producto: nulo(
+          z.object({
+            id: uuid,
+            codigo: z.string(),
+            nombre: z.string(),
+            controlaStock: z.boolean(),
+          }),
+        ),
+      }),
+    ),
+  })
+  .openapi('PropuestaOrdenDesdeRecibido', {
+    description: 'Lo que se crearía; `proveedor.id` null si el proveedor se agregará al catálogo',
+  });
+
 // --- Listados: resúmenes y detalle de recibidos (fase 2b) ---
 
 const resumenListado = {
@@ -1645,6 +1798,25 @@ const lineaIva = z.object({
   monto: z.number().int(),
 });
 
+export const CierreMes = z
+  .object({
+    periodo: z.string().openapi({ example: '2026-11' }),
+    pasos: z.array(
+      z.object({
+        clave: z.enum(['ventas', 'compras', 'recibidos', 'iva', 'declarado']),
+        titulo: z.string(),
+        estado: z.enum(['listo', 'pendiente', 'sin_datos', 'aviso']),
+        resumen: z.string(),
+        detalle: z.array(z.string()),
+        enlace: z.string().openapi({ description: 'Pantalla de la web donde se resuelve' }),
+      }),
+    ),
+    listo: z.boolean().openapi({ description: 'Todos los pasos listos o con aviso' }),
+    totalAPagar: nulo(z.number().int()),
+    fechaPago: nulo(dia),
+  })
+  .openapi('CierreMes');
+
 export const CalculoIva = z
   .object({
     periodo: z.string(),
@@ -1728,6 +1900,10 @@ const ProductoVentas = z
       description: 'Neto de las líneas (las de boleta sin IVA), sin el descuento global',
     }),
     ultimaVez: dia,
+    costo: nulo(z.number().int()).optional().openapi({
+      description:
+        'Sólo en el panel: costo de lo vendido según el kardex; null si el producto no lleva inventario',
+    }),
   })
   .openapi('ProductoVentas');
 const DocumentoVenta = z
@@ -1751,6 +1927,18 @@ const cantidadMonto = {
 export const PanelVentas = z
   .object({
     ...periodoReporte,
+    periodo: nulo(z.string()).openapi({ description: 'Mes o trimestre pedido; null si es el año' }),
+    margen: z
+      .object({
+        ventas: z.number().int(),
+        costo: z.number().int(),
+        margen: z.number().int(),
+        porcentaje: nulo(z.number()),
+      })
+      .openapi('MargenVentas', {
+        description:
+          'Margen bruto de lo que lleva inventario: venta neta de esas líneas menos su costo según el kardex',
+      }),
     totales: z.object({
       actual: MontosVenta,
       anterior: MontosVenta,
@@ -1864,6 +2052,33 @@ export const ListadoInventario = z
   })
   .openapi('ListadoInventario');
 
+export const ProductoPorReponer = z
+  .object({
+    ...saldoInventario,
+    stockMinimo: z.number(),
+    enCamino: z
+      .number()
+      .openapi({ description: 'Pendiente de recibir en órdenes de compra abiertas' }),
+    sugerido: z.number().int().openapi({
+      description: 'Para llegar al doble del mínimo, descontando lo que viene',
+    }),
+    proveedor: nulo(z.object({ id: uuid, razonSocial: z.string(), rut: nulo(z.string()) })).openapi(
+      {
+        description: 'Proveedor preferido del producto',
+      },
+    ),
+    ultimoPrecio: nulo(
+      z.object({
+        proveedorId: uuid,
+        proveedor: z.string(),
+        moneda: z.string(),
+        precioUnitario: z.number(),
+        fecha: dia,
+      }),
+    ),
+  })
+  .openapi('ProductoPorReponer');
+
 export const MovimientoInventario = z
   .object({
     id: uuid,
@@ -1877,6 +2092,7 @@ export const MovimientoInventario = z
       'ajuste',
       'reverso',
       'ajuste_costo',
+      'devolucion_venta',
     ]),
     cantidad: z.number().openapi({ description: 'Positiva entra, negativa sale' }),
     costoUnitario: z.number(),
@@ -1947,12 +2163,33 @@ export const Gasto = z
     tipoCambio: nulo(z.number()),
     monto: z.number().int().openapi({ description: 'En pesos' }),
     notas: nulo(z.string()),
+    cuentaId: nulo(uuid).openapi({ description: 'Cuenta de tesorería desde la que se pagó' }),
+    cuenta: nulo(z.object({ id: uuid, nombre: z.string() })).optional(),
+    recurrente: z.boolean().openapi({ description: 'Se repite cada mes (flujo de caja)' }),
     createdByTipo: actor,
     createdById: nulo(z.string()),
     createdAt: instante,
     updatedAt: instante,
   })
   .openapi('Gasto');
+
+export const PaginaGastos = z
+  .object({
+    data: z.array(Gasto),
+    next_cursor: nulo(uuid),
+    totales: z.object({
+      gastos: z.number().int(),
+      monto: z
+        .number()
+        .int()
+        .openapi({ description: 'En pesos, de todos los que cumplen el filtro' }),
+    }),
+  })
+  .openapi('PaginaGastos');
+
+export const CategoriaGasto = z
+  .object({ categoria: z.string(), gastos: z.number().int(), monto: z.number().int() })
+  .openapi('CategoriaGasto');
 
 const camposImportacion = {
   id: uuid,
@@ -2195,3 +2432,883 @@ export const ConsumoIa = z
     }),
   })
   .openapi('ConsumoIa');
+
+export const Inicio = z
+  .object({
+    pendientes: z.array(
+      z.object({
+        clave: z.string(),
+        area: z.enum(['ventas', 'compras', 'finanzas', 'configuracion']),
+        cantidad: z.number().int(),
+        texto: z.string(),
+        enlace: z.string(),
+        urgencia: z.enum(['alta', 'normal']),
+      }),
+    ),
+    alertas: z.array(
+      z.object({
+        clave: z.string(),
+        nivel: z.number().int(),
+        titulo: z.string(),
+        texto: z.string(),
+        enlace: z.string(),
+      }),
+    ),
+    ultimosClientes: z
+      .array(
+        z.object({
+          empresaId: uuid,
+          razonSocial: z.string(),
+          rut: z.string(),
+          ultimoDteId: uuid,
+          tipoDte: z.number().int(),
+          fecha: z.string(),
+          montoTotal: z.number(),
+        }),
+      )
+      .nullable(),
+    indicadores: z.object({
+      mes: z.string(),
+      ventas: z
+        .object({ documentos: z.number().int(), neto: z.number(), total: z.number() })
+        .nullable(),
+      iva: z.object({ estimado: z.number(), fechaPago: z.string() }).nullable(),
+    }),
+    puestaEnMarcha: z
+      .object({ certificado: z.boolean(), caf: z.boolean(), plantilla: z.boolean() })
+      .nullable(),
+  })
+  .openapi('Inicio');
+
+export const RegistroAuditoria = z
+  .object({
+    id: uuid,
+    en: instante,
+    tabla: z.string(),
+    registroId: z.string(),
+    accion: z.string(),
+    actorTipo: actor,
+    actorId: nulo(z.string()),
+    actor: nulo(z.string()).openapi({ description: 'Nombre del usuario o de la API key' }),
+    campos: z.array(z.string()),
+    antes: z.unknown(),
+    despues: z.unknown(),
+  })
+  .openapi('RegistroAuditoria');
+
+// --- Cobros y pagos ---
+
+export const CuentaTesoreria = z
+  .object({
+    id: uuid,
+    emisorId: uuid,
+    nombre: z.string(),
+    tipo: z.enum(['banco', 'caja', 'otra']),
+    banco: nulo(z.string()),
+    numero: nulo(z.string()),
+    moneda: z.string(),
+    saldoInicial: z.number().int(),
+    saldoInicialFecha: dia,
+    activa: z.boolean(),
+    cobrado: z.number().int(),
+    pagado: z.number().int(),
+    gastado: z.number().int().openapi({ description: 'Gastos sin DTE pagados desde la cuenta' }),
+    fintocConectada: z
+      .boolean()
+      .openapi({ description: 'Conectada al conector opcional de Fintoc' }),
+    columnasCartola: z
+      .boolean()
+      .openapi({ description: 'Tiene columnas de cartola elegidas a mano' }),
+    claveCartola: z.boolean().openapi({
+      description: 'Tiene guardada (cifrada) la clave para abrir sus cartolas protegidas',
+    }),
+    fintocAccountId: nulo(z.string()),
+    fintocSincronizadoEn: nulo(instante),
+    traspasado: z
+      .number()
+      .int()
+      .openapi({ description: 'Traspasos entre cuentas propias: lo que entró menos lo que salió' }),
+    saldo: z.number().int(),
+    createdAt: instante,
+    updatedAt: instante,
+  })
+  .openapi('CuentaTesoreria');
+
+const MedioPago = z.enum(['transferencia', 'efectivo', 'cheque', 'tarjeta', 'deposito', 'otro']);
+
+export const Pago = z
+  .object({
+    id: uuid,
+    emisorId: uuid,
+    sentido: z.enum(['cobro', 'pago']),
+    fecha: dia,
+    monto: z.number().int(),
+    medio: MedioPago,
+    referencia: nulo(z.string()),
+    notas: nulo(z.string()),
+    anuladoEn: nulo(instante),
+    anuladoMotivo: nulo(z.string()),
+    createdAt: instante,
+    cuenta: nulo(z.object({ id: uuid, nombre: z.string() })),
+    empresa: nulo(z.object({ id: uuid, razonSocial: z.string(), rut: nulo(z.string()) })),
+    asignaciones: z.array(
+      z.object({
+        id: uuid,
+        monto: z.number().int(),
+        dte: nulo(z.object({ id: uuid, tipoDte: z.number().int(), folio: nulo(z.number().int()) })),
+        recibido: nulo(
+          z.object({
+            id: uuid,
+            tipoDte: z.number().int(),
+            folio: z.number().int(),
+            razonSocialEmisor: z.string(),
+          }),
+        ),
+      }),
+    ),
+  })
+  .openapi('Pago');
+
+export const DocumentoPorPagar = z
+  .object({
+    id: uuid,
+    sentido: z.enum(['cobro', 'pago']),
+    tipoDte: z.number().int(),
+    folio: z.number().int(),
+    fechaEmision: dia,
+    vencimiento: dia,
+    contraparte: z.object({ id: nulo(uuid), rut: nulo(z.string()), razonSocial: z.string() }),
+    categoriaGasto: nulo(z.string()),
+    total: z.number().int(),
+    notasCredito: z.number().int(),
+    pagado: z.number().int(),
+    saldo: z.number().int(),
+    estado: z.enum(['pendiente', 'parcial', 'vencida', 'pagada']),
+    diasVencido: z.number().int(),
+  })
+  .openapi('DocumentoPorPagar');
+
+export const DocumentosPorPagar = z
+  .object({
+    data: z.array(DocumentoPorPagar),
+    truncado: z.boolean(),
+    totales: z.object({
+      documentos: z.number().int(),
+      saldo: z.number().int(),
+      vencido: z.number().int(),
+    }),
+  })
+  .openapi('DocumentosPorPagar');
+
+export const ConfigPagos = z
+  .object({
+    pagosDesde: nulo(dia),
+    plantillaRecordatorio: nulo(z.string()),
+    plantillaPorOmision: z.string().openapi({ description: 'La que se usa si no hay una propia' }),
+  })
+  .openapi('ConfigPagos');
+
+const tramos = {
+  al_dia: z.number().int().openapi({ description: 'Por vencer' }),
+  '0_30': z.number().int(),
+  '31_60': z.number().int(),
+  '61_90': z.number().int(),
+  mas_90: z.number().int(),
+  total: z.number().int(),
+};
+
+const contraparteDoc = z.object({ id: nulo(uuid), rut: nulo(z.string()), razonSocial: z.string() });
+
+export const Antiguedad = z
+  .object({
+    corte: dia,
+    filas: z.array(
+      z.object({
+        contraparte: contraparteDoc,
+        documentos: z.number().int(),
+        venceDesde: dia,
+        ...tramos,
+      }),
+    ),
+    totales: z.object({ documentos: z.number().int(), ...tramos }),
+  })
+  .openapi('Antiguedad');
+
+export const EstadoCuenta = z
+  .object({
+    corte: dia,
+    empresa: z.object({ id: uuid, rut: z.string(), razonSocial: z.string() }),
+    correos: z.array(z.string()).openapi({ description: 'A dónde iría por omisión' }),
+    documentos: z.array(DocumentoPorPagar),
+    pagos: z.array(Pago).openapi({ description: 'Los 10 últimos, sin los anulados' }),
+    totales: z.object({ documentos: z.number().int(), ...tramos }),
+  })
+  .openapi('EstadoCuenta');
+
+export const EstadoCuentaEncolado = z
+  .object({
+    encolado: z.literal(true),
+    para: z.array(z.string()),
+    asunto: z.string(),
+    documentos: z.number().int(),
+  })
+  .openapi('EstadoCuentaEncolado');
+
+export const ResultadoRecordatorios = z
+  .object({
+    simulado: z.boolean(),
+    encolados: z.number().int(),
+    data: z.array(
+      z.object({
+        empresaId: uuid,
+        razonSocial: z.string(),
+        para: z.array(z.string()),
+        documentos: z.number().int(),
+        total: z.number().int(),
+        vencido: z.number().int(),
+        asunto: z.string(),
+        texto: z.string(),
+        encolado: z.boolean(),
+        motivo: nulo(z.string()),
+      }),
+    ),
+    sinFicha: z
+      .array(z.string())
+      .openapi({ description: 'Deudores con vencido que no están en el catálogo: sin correo' }),
+  })
+  .openapi('ResultadoRecordatorios');
+
+export const ResultadoMarcarPagadas = z
+  .object({
+    creados: z.number().int(),
+    monto: z.number().int(),
+    omitidos: z.array(z.object({ id: uuid, motivo: z.string() })),
+  })
+  .openapi('ResultadoMarcarPagadas');
+
+const movimientoFlujo = z.object({
+  fecha: dia,
+  monto: z.number().int(),
+  categoria: z.enum(['cobro', 'pago', 'iva', 'gasto']),
+  concepto: z.string(),
+  estimado: z.boolean().optional(),
+});
+
+export const FlujoReal = z
+  .object({
+    meses: z.array(
+      z.object({
+        periodo: z.string(),
+        cobrado: z.number().int(),
+        pagado: z.number().int(),
+        gastos: z.number().int(),
+        neto: z.number().int(),
+      }),
+    ),
+    totales: z.object({
+      cobrado: z.number().int(),
+      pagado: z.number().int(),
+      gastos: z.number().int(),
+      neto: z.number().int(),
+    }),
+  })
+  .openapi('FlujoReal');
+
+const cuentaSaldo = z.object({ id: uuid, nombre: z.string(), saldo: z.number().int() });
+
+export const ProyeccionCaja = z
+  .object({
+    hoy: dia,
+    saldoInicial: z.number().int(),
+    cuentas: z.array(cuentaSaldo),
+    semanas: z.array(
+      z.object({
+        desde: dia,
+        hasta: dia,
+        entradas: z.number().int(),
+        salidas: z.object({
+          pagos: z.number().int(),
+          iva: z.number().int(),
+          gastos: z.number().int(),
+          total: z.number().int(),
+        }),
+        neto: z.number().int(),
+        saldo: z.number().int(),
+        movimientos: z.array(movimientoFlujo),
+      }),
+    ),
+    fuera: z.object({ entradas: z.number().int(), salidas: z.number().int() }),
+    avisos: z.array(z.string()),
+  })
+  .openapi('ProyeccionCaja');
+
+const resultadoPeriodo = z.object({
+  desde: dia,
+  hasta: dia,
+  ventas: z.number().int(),
+  compras: z.number().int(),
+  gastos: z.number().int(),
+  resultado: z.number().int(),
+});
+
+export const ResumenFinanzas = z
+  .object({
+    hoy: dia,
+    porCobrar: z.object({
+      total: z.number().int(),
+      vencido: z.number().int(),
+      documentos: z.number().int(),
+    }),
+    porPagar: z.object({
+      total: z.number().int(),
+      vencido: z.number().int(),
+      documentos: z.number().int(),
+    }),
+    saldoCuentas: z.number().int(),
+    cuentas: z.array(cuentaSaldo),
+    iva: z.object({
+      mes: nulo(
+        z.object({
+          periodo: z.string(),
+          aPagar: z.number().int(),
+          fechaPago: dia,
+          enCurso: z.boolean(),
+        }),
+      ),
+      anterior: nulo(z.object({ periodo: z.string(), aPagar: z.number().int(), fechaPago: dia })),
+    }),
+    resultado: z.object({ mes: resultadoPeriodo, anio: resultadoPeriodo }),
+    avisos: z.array(z.string()),
+  })
+  .openapi('ResumenFinanzas');
+
+const movimientoLeido = z.object({
+  fecha: dia,
+  glosa: z.string(),
+  documento: nulo(z.string()),
+  monto: z.number().int().openapi({ description: 'Abono positivo, cargo negativo' }),
+  saldo: nulo(z.number().int()),
+});
+
+const mapeoCartola = z.object({
+  filaEncabezado: z.number().int(),
+  columnas: z.object({
+    fecha: z.number().int().optional(),
+    glosa: z.number().int().optional(),
+    documento: z.number().int().optional(),
+    cargo: z.number().int().optional(),
+    abono: z.number().int().optional(),
+    monto: z.number().int().optional(),
+    saldo: z.number().int().optional(),
+  }),
+  fechas: z.enum(['dma', 'mda']),
+  centavos: z.boolean(),
+  invertirSigno: z.boolean(),
+});
+
+export const VistaPreviaCartola = z
+  .object({
+    lectorPropio: z.enum(['mt940', 'santander']).nullable(),
+    filas: z.array(z.array(z.string())),
+    guardado: mapeoCartola.nullable(),
+    sugerido: mapeoCartola.nullable(),
+  })
+  .openapi('VistaPreviaCartola');
+
+export const ResultadoCartola = z
+  .object({
+    simulado: z.boolean(),
+    formato: z.enum(['mt940', 'tabla', 'santander', 'columnas', 'fintoc']),
+    movimientos: z.number().int(),
+    nuevos: z.number().int(),
+    duplicados: z
+      .number()
+      .int()
+      .openapi({ description: 'Ya estaban en otra cartola de la cuenta' }),
+    desde: dia,
+    hasta: dia,
+    abonos: z.number().int(),
+    cargos: z.number().int(),
+    saldoInicial: nulo(z.number().int()),
+    saldoFinal: nulo(z.number().int()),
+    avisos: z.array(z.string()),
+    muestra: z.array(movimientoLeido),
+    cartolaId: nulo(uuid),
+  })
+  .openapi('ResultadoCartola');
+
+export const Cartola = z
+  .object({
+    id: uuid,
+    emisorId: uuid,
+    cuentaId: uuid,
+    cuenta: z.object({ id: uuid, nombre: z.string() }),
+    formato: z.string(),
+    archivoNombre: z.string(),
+    archivoSha256: z.string(),
+    desde: dia,
+    hasta: dia,
+    saldoInicial: nulo(z.number().int()),
+    saldoFinal: nulo(z.number().int()),
+    movimientos: z.number().int(),
+    nuevos: z.number().int(),
+    duplicados: z.number().int(),
+    pendientes: z.number().int(),
+    createdByTipo: actor,
+    createdById: nulo(z.string()),
+    createdAt: instante,
+  })
+  .openapi('Cartola');
+
+export const MovimientoBancario = z
+  .object({
+    id: uuid,
+    emisorId: uuid,
+    cuentaId: uuid,
+    cartolaId: uuid,
+    cuenta: z.object({ id: uuid, nombre: z.string() }).optional(),
+    fecha: dia,
+    glosa: z.string(),
+    documento: nulo(z.string()),
+    monto: z.number().int(),
+    saldo: nulo(z.number().int()),
+    huella: z.string(),
+    estado: z.enum(['pendiente', 'conciliado', 'ignorado']),
+    pagoId: nulo(uuid),
+    gastoId: nulo(uuid),
+    traspasoId: nulo(uuid),
+    creadoAlConciliar: z.boolean(),
+    nota: nulo(z.string()),
+    conciliadoEn: nulo(instante),
+    pago: nulo(
+      z.object({
+        id: uuid,
+        sentido: z.string(),
+        monto: z.number().int(),
+        anuladoEn: nulo(instante),
+      }),
+    ).optional(),
+    gasto: nulo(
+      z.object({ id: uuid, descripcion: z.string(), categoria: nulo(z.string()) }),
+    ).optional(),
+    createdAt: instante,
+  })
+  .openapi('MovimientoBancario');
+
+const totalEstado = z.object({ movimientos: z.number().int(), monto: z.number().int() });
+
+export const PaginaMovimientosBancarios = z
+  .object({
+    data: z.array(MovimientoBancario),
+    next_cursor: nulo(uuid),
+    totales: z.object({ pendiente: totalEstado, conciliado: totalEstado, ignorado: totalEstado }),
+  })
+  .openapi('PaginaMovimientosBancarios');
+
+export const ReglaConciliacion = z
+  .object({
+    id: uuid,
+    emisorId: uuid,
+    patron: z.string(),
+    sentido: z.enum(['abono', 'cargo']),
+    accion: z.enum(['gasto', 'traspaso', 'ignorar']),
+    categoria: nulo(z.string()),
+    descripcion: nulo(z.string()),
+    cuentaDestinoId: nulo(uuid),
+    usos: z.number().int(),
+    createdAt: instante,
+  })
+  .openapi('ReglaConciliacion');
+
+const sugerencia = z.object({
+  tipo: z.enum(['documentos', 'pago', 'regla']),
+  puntaje: z.number().int().openapi({ description: '0 a 100' }),
+  motivos: z.array(z.string()),
+  documentos: z
+    .array(
+      z.object({
+        id: uuid,
+        monto: z.number().int(),
+        tipoDte: z.number().int(),
+        folio: z.number().int(),
+        saldo: z.number().int(),
+        vencimiento: dia,
+      }),
+    )
+    .optional(),
+  contraparte: z.string().optional(),
+  pagoId: uuid.optional(),
+  pago: z
+    .object({
+      id: uuid,
+      sentido: z.enum(['cobro', 'pago']),
+      fecha: dia,
+      monto: z.number().int(),
+      cuentaId: nulo(uuid),
+      contraparte: nulo(z.string()),
+    })
+    .optional(),
+  regla: ReglaConciliacion.optional(),
+});
+
+export const SugerenciasConciliacion = z
+  .object({
+    pendientes: z.number().int(),
+    data: z.array(z.object({ movimiento: MovimientoBancario, sugerencias: z.array(sugerencia) })),
+  })
+  .openapi('SugerenciasConciliacion');
+
+export const ResultadoReglas = z
+  .object({ aplicados: z.number().int(), errores: z.array(z.string()) })
+  .openapi('ResultadoReglas');
+
+export const CuadraturaCuenta = z
+  .object({
+    cuenta: z.object({ id: uuid, nombre: z.string() }),
+    saldoAplicacion: z.number().int(),
+    banco: nulo(z.object({ saldo: z.number().int(), fecha: dia })),
+    pendientes: z.object({ movimientos: z.number().int(), monto: z.number().int() }),
+    diferencia: nulo(z.number().int()).openapi({ description: 'Aplicación menos banco' }),
+  })
+  .openapi('CuadraturaCuenta');
+
+export const FuentesBancarias = z
+  .object({ fintoc: z.object({ habilitado: z.boolean() }) })
+  .openapi('FuentesBancarias');
+
+export const ConexionFintoc = z
+  .object({ conectada: z.literal(true), accountId: z.string() })
+  .openapi('ConexionFintoc');
+const tipoCuentaContable = z.enum(['activo', 'pasivo', 'patrimonio', 'ingreso', 'gasto']);
+
+export const CuentaContable = z
+  .object({
+    id: uuid,
+    emisorId: uuid,
+    codigo: z.string(),
+    nombre: z.string(),
+    tipo: tipoCuentaContable,
+    imputable: z.boolean(),
+    sistema: nulo(z.string()).openapi({ description: 'Rol que usan las reglas de asiento' }),
+    activa: z.boolean(),
+    codigoSii: nulo(z.string()).openapi({
+      description:
+        'Código del clasificador SII de las DJ 1847 y 1926; en una cuenta propia, null hereda el de su cuenta madre',
+    }),
+    conceptoSii: nulo(z.number().int()).openapi({
+      description: 'Código de concepto de la DJ 1847 (cuentas de resultado)',
+    }),
+    nombreOficial: nulo(z.string()).openapi({ description: 'Nombre en el plan global' }),
+    baseCodigo: nulo(z.string()).openapi({
+      description: 'Cuenta del plan base de la que viene; null en las cuentas propias',
+    }),
+    createdAt: instante,
+    updatedAt: instante,
+  })
+  .openapi('CuentaContable');
+
+export const CuentaPlan = CuentaContable.extend({
+  nivel: z.number().int(),
+  lineas: z.number().int().openapi({ description: 'Líneas de asientos vigentes en la cuenta' }),
+  codigoSiiEfectivo: nulo(z.string()).openapi({
+    description: 'El código SII propio o el heredado de la cuenta madre',
+  }),
+  conceptoSiiEfectivo: nulo(z.number().int()),
+  heredado: z.boolean().openapi({ description: 'El código SII viene de una cuenta madre' }),
+  sinCodigoSii: z.boolean().openapi({
+    description:
+      'Recibe asientos y le falta un código SII de detalle (o el concepto, si es de resultado)',
+  }),
+}).openapi('CuentaPlan');
+
+const conflictoPlan = z.object({ codigo: z.string(), nombre: z.string(), motivo: z.string() });
+
+export const VersionPlanCuentas = z
+  .object({
+    version: nulo(z.number().int()).openapi({ description: 'Versión aplicada a la empresa' }),
+    vigente: z.number().int(),
+    cambios: z.array(z.object({ version: z.number().int(), cambios: z.array(z.string()) })),
+    cuentasNuevas: z.number().int(),
+    cuentasCorregidas: z.number().int(),
+    conflictos: z.array(conflictoPlan),
+  })
+  .openapi('VersionPlanCuentas');
+
+export const ResultadoPlanBase = z
+  .object({
+    version: z.number().int(),
+    cuentas: z.number().int().openapi({ description: 'Cuentas agregadas' }),
+    actualizadas: z.number().int().openapi({ description: 'Cuentas con códigos corregidos' }),
+    categorias: z.number().int(),
+    conflictos: z.array(conflictoPlan),
+  })
+  .openapi('ResultadoPlanBase');
+
+export const ConfigContable = z
+  .object({
+    regimen: nulo(z.enum(['semi_integrado', 'pro_pyme', 'pro_pyme_transparente'])).openapi({
+      description: '14 A semi integrado, 14 D N°3 Pro Pyme general o 14 D N°8 transparente',
+    }),
+    planVersion: nulo(z.number().int()),
+    dj1847Obligatoria: z.boolean(),
+  })
+  .openapi('ConfigContable');
+
+export const ProveedorContable = z
+  .object({
+    rut: z.string(),
+    nombre: z.string(),
+    documentos: z.number().int(),
+    cuenta: nulo(z.object({ id: uuid, codigo: z.string(), nombre: z.string() })),
+  })
+  .openapi('ProveedorContable');
+
+export const ClasificadorSii = z
+  .object({
+    codigos: z.array(z.object({ codigo: z.string(), nombre: z.string() })),
+    conceptos: z.array(
+      z.object({
+        codigo: z.number().int(),
+        grupo: z.enum(['ingresos', 'costo_directo', 'gastos']),
+        nombre: z.string(),
+      }),
+    ),
+  })
+  .openapi('ClasificadorSii');
+
+const cuentaResumen = z.object({ id: uuid, codigo: z.string(), nombre: z.string() });
+
+export const CategoriaContable = z
+  .object({
+    categoria: z.string(),
+    nombre: z.string(),
+    usos: z.number().int(),
+    cuenta: nulo(cuentaResumen),
+  })
+  .openapi('CategoriaContable');
+
+export const Asiento = z
+  .object({
+    id: uuid,
+    emisorId: uuid,
+    numero: z.number().int(),
+    fecha: dia,
+    glosa: z.string(),
+    origen: z.enum([
+      'venta',
+      'compra',
+      'cobro',
+      'pago',
+      'gasto',
+      'traspaso',
+      'manual',
+      'apertura',
+      'cierre',
+    ]),
+    origenId: nulo(uuid),
+    firma: nulo(z.string()),
+    anuladoEn: nulo(instante),
+    anuladoMotivo: nulo(z.string()),
+    createdByTipo: actor,
+    createdById: nulo(z.string()),
+    createdAt: instante,
+    debe: z.number().int(),
+    haber: z.number().int(),
+    lineas: z.array(
+      z.object({
+        id: uuid,
+        asientoId: uuid,
+        cuentaId: uuid,
+        cuenta: cuentaResumen,
+        debe: z.number().int(),
+        haber: z.number().int(),
+        glosa: nulo(z.string()),
+      }),
+    ),
+  })
+  .openapi('Asiento');
+
+export const ResultadoContabilizar = z
+  .object({
+    creados: z.number().int(),
+    rehechos: z.number().int(),
+    anulados: z.number().int(),
+    sinCambios: z.number().int(),
+    errores: z.array(z.string()),
+    desde: dia.optional().openapi({
+      description: 'Presente si el rango tocaba un periodo cerrado: desde dónde se contabilizó.',
+    }),
+  })
+  .openapi('ResultadoContabilizar');
+
+export const CierresContables = z
+  .object({
+    cerradoHasta: dia.nullable(),
+    cierres: z.array(z.object({ id: uuid, hasta: dia, creadoEn: z.string().datetime() })),
+    aniosCerrados: z.array(
+      z.object({ anio: z.number().int(), asientoId: uuid, numero: z.number().int() }),
+    ),
+  })
+  .openapi('CierresContables');
+
+export const ResultadoCierrePeriodo = z
+  .object({ id: uuid, hasta: dia, contabilizado: ResultadoContabilizar })
+  .openapi('ResultadoCierrePeriodo');
+
+export const ResultadoReabrirPeriodo = z
+  .object({
+    reabiertoDesde: dia,
+    cerradoHasta: dia.nullable(),
+    asientosAnulados: z.number().int(),
+  })
+  .openapi('ResultadoReabrirPeriodo');
+
+export const ResultadoCierreAnual = z
+  .object({
+    anio: z.number().int(),
+    resultado: z
+      .number()
+      .int()
+      .openapi({ description: 'Utilidad (positiva) o pérdida (negativa).' }),
+    asientoCierre: z.number().int(),
+    asientoApertura: z.number().int().nullable(),
+    cerradoHasta: dia,
+    contabilizado: ResultadoContabilizar,
+  })
+  .openapi('ResultadoCierreAnual');
+
+const columnasBalance = {
+  debe: z.number().int(),
+  haber: z.number().int(),
+  deudor: z.number().int(),
+  acreedor: z.number().int(),
+  activo: z.number().int(),
+  pasivo: z.number().int(),
+  perdida: z.number().int(),
+  ganancia: z.number().int(),
+};
+
+export const BalanceOchoColumnas = z
+  .object({
+    desde: dia,
+    hasta: dia,
+    filas: z.array(
+      z.object({
+        id: uuid,
+        codigo: z.string(),
+        nombre: z.string(),
+        tipo: tipoCuentaContable,
+        ...columnasBalance,
+      }),
+    ),
+    sumas: z.object(columnasBalance),
+    resultado: z.object({ utilidad: z.number().int(), perdida: z.number().int() }),
+    totales: z.object(columnasBalance),
+    cuadra: z.boolean(),
+  })
+  .openapi('BalanceOchoColumnas');
+
+export const ReporteDj1847 = z
+  .object({
+    anio: z.number().int(),
+    desde: dia,
+    hasta: dia,
+    regimen: nulo(z.enum(['semi_integrado', 'pro_pyme', 'pro_pyme_transparente'])),
+    obligatoria: z
+      .boolean()
+      .openapi({ description: 'La empresa está en el semi integrado (14 A)' }),
+    filas: z.array(
+      z.object({
+        id: uuid,
+        codigo: z.string(),
+        nombre: z.string(),
+        tipo: tipoCuentaContable,
+        ...columnasBalance,
+        codigoSii: nulo(z.string()),
+        conceptoSii: nulo(z.number().int()),
+      }),
+    ),
+    porCodigoSii: z.array(
+      z.object({
+        codigoSii: z.string(),
+        nombre: z.string(),
+        deudor: z.number().int(),
+        acreedor: z.number().int(),
+      }),
+    ),
+    faltantes: z.array(
+      z.object({ id: uuid, codigo: z.string(), nombre: z.string(), motivo: z.string() }),
+    ),
+    sumas: z.object(columnasBalance),
+    resultado: z.object({ utilidad: z.number().int(), perdida: z.number().int() }),
+    totales: z.object(columnasBalance),
+    cuadra: z.boolean(),
+    listo: z
+      .boolean()
+      .openapi({ description: 'Cuadra y ninguna cuenta con movimientos le falta código' }),
+  })
+  .openapi('ReporteDj1847');
+
+const grupoResultados = z.object({
+  codigo: z.string(),
+  nombre: z.string(),
+  cuentas: z.array(
+    z.object({ id: uuid, codigo: z.string(), nombre: z.string(), monto: z.number().int() }),
+  ),
+  total: z.number().int(),
+});
+
+export const EstadoResultados = z
+  .object({
+    desde: dia,
+    hasta: dia,
+    ingresos: z.array(grupoResultados),
+    gastos: z.array(grupoResultados),
+    totalIngresos: z.number().int(),
+    totalGastos: z.number().int(),
+    resultado: z.number().int(),
+  })
+  .openapi('EstadoResultados');
+
+export const LibroMayor = z
+  .object({
+    desde: dia,
+    hasta: dia,
+    cuentas: z.array(
+      z.object({
+        cuenta: z.object({
+          id: uuid,
+          codigo: z.string(),
+          nombre: z.string(),
+          tipo: tipoCuentaContable,
+        }),
+        saldoInicial: z.number().int(),
+        movimientos: z.array(
+          z.object({
+            fecha: dia,
+            numero: z.number().int(),
+            glosa: z.string(),
+            debe: z.number().int(),
+            haber: z.number().int(),
+            saldo: z.number().int(),
+          }),
+        ),
+        debe: z.number().int(),
+        haber: z.number().int(),
+        saldoFinal: z.number().int(),
+        truncado: z.boolean(),
+      }),
+    ),
+  })
+  .openapi('LibroMayor');
+
+export const LibroDiario = z
+  .object({
+    desde: dia,
+    hasta: dia,
+    asientos: z.array(Asiento),
+    debe: z.number().int(),
+    haber: z.number().int(),
+    truncado: z.boolean(),
+  })
+  .openapi('LibroDiario');

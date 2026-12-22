@@ -16,7 +16,7 @@ import {
 import { Prisma, type Plantilla } from '@emite-dte/database';
 import { z } from 'zod';
 import { exigirEmisor } from '../auth/contexto';
-import { Alcance } from '../auth/decoradores';
+import { Alcance, Permiso } from '../auth/decoradores';
 import { auditar } from '../comun/auditoria';
 import { PrismaService } from '../comun/comun.module';
 import { validar } from '../comun/validacion';
@@ -483,28 +483,33 @@ export class PlantillasController {
   constructor(private readonly plantillas: PlantillasService) {}
 
   @Get('plantillas/bases')
+  @Permiso('configuracion:ver')
   @Alcance('dte:leer')
   bases() {
     return Object.fromEntries(BASES.map((b) => [b, configDeBase(b)]));
   }
 
   @Get('emisores/:emisorId/plantillas')
+  @Permiso('configuracion:ver')
   @Alcance('dte:leer')
   listar(@Param('emisorId') emisorId: string) {
     return this.plantillas.listar(emisorId);
   }
 
   @Post('emisores/:emisorId/plantillas')
+  @Permiso('configuracion:modificar')
   crear(@Param('emisorId') emisorId: string, @Body() cuerpo: unknown) {
     return this.plantillas.crear(emisorId, validar(esquemaCrearPlantilla, cuerpo));
   }
 
   @Put('emisores/:emisorId/plantillas/asignacion')
+  @Permiso('configuracion:modificar')
   asignar(@Param('emisorId') emisorId: string, @Body() cuerpo: unknown) {
     return this.plantillas.asignar(emisorId, validar(esquemaAsignacion, cuerpo));
   }
 
   @Post('emisores/:emisorId/plantillas/estimacion')
+  @Permiso('configuracion:ver')
   @HttpCode(200)
   @Alcance('dte:leer')
   estimar(@Param('emisorId') emisorId: string, @Body() cuerpo: unknown) {
@@ -512,23 +517,27 @@ export class PlantillasController {
   }
 
   @Get('plantillas/:id')
+  @Permiso('configuracion:ver')
   @Alcance('dte:leer')
   obtener(@Param('id') id: string) {
     return this.plantillas.obtener(id);
   }
 
   @Patch('plantillas/:id')
+  @Permiso('configuracion:modificar')
   editar(@Param('id') id: string, @Body() cuerpo: unknown) {
     return this.plantillas.editar(id, validar(esquemaEditarPlantilla, cuerpo));
   }
 
   @Delete('plantillas/:id')
+  @Permiso('configuracion:modificar')
   @HttpCode(204)
   async eliminar(@Param('id') id: string): Promise<void> {
     await this.plantillas.eliminar(id);
   }
 
   @Post('plantillas/:id/medir')
+  @Permiso('configuracion:modificar')
   @HttpCode(200)
   medir(@Param('id') id: string) {
     return this.plantillas.volverAMedir(id);

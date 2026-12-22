@@ -8,11 +8,13 @@ propia base de datos.
 Está pensado para una empresa que ya tiene certificado digital y quiere dejar de depender de un
 facturador de mercado, o para quien desarrolla integraciones y necesita una API de emisión propia.
 
-![Listado de documentos emitidos con su estado ante el SII](docs/capturas/documentos.jpg)
+![Inicio con lo pendiente del día, alertas y el mes en curso](docs/capturas/inicio.jpg)
 
-| Emisión guiada | Detalle con historial y envíos | PDF con timbre electrónico |
-|---|---|---|
-| ![Formulario de emisión](docs/capturas/emitir.jpg) | ![Detalle de una factura](docs/capturas/documento.jpg) | ![Factura impresa](docs/capturas/factura-pdf.jpg) |
+| Documentos con su estado ante el SII | Emisión guiada |
+|---|---|
+| ![Listado de documentos emitidos](docs/capturas/documentos.jpg) | ![Formulario de emisión](docs/capturas/emitir.jpg) |
+| **Detalle con historial y envíos** | **PDF con timbre electrónico** |
+| ![Detalle de una factura](docs/capturas/documento.jpg) | ![Factura impresa](docs/capturas/factura-pdf.jpg) |
 
 Las capturas usan datos sintéticos (emisor «Empresa de Prueba SpA», RUT 76.000.000-0).
 
@@ -203,6 +205,8 @@ docs/               Investigación, arquitectura y decisiones
 
 | Documento | Qué responde |
 |---|---|
+| [docs/funciones.md](docs/funciones.md) | Qué puede hacer Emite DTE, en una página |
+| [docs/guia-de-usuario.md](docs/guia-de-usuario.md) | Guía de usuario: cómo usar cada pantalla, de la emisión a la contabilidad |
 | [docs/02-investigacion-sii.md](docs/02-investigacion-sii.md) | Lo que el SII exige: certificado, CAF, timbre, firma, sobres, envío, obligaciones |
 | [docs/03-arquitectura.md](docs/03-arquitectura.md) | Stack, componentes, flujo de emisión, seguridad |
 | [docs/04-modelo-de-datos.md](docs/04-modelo-de-datos.md) | Empresas, productos, DTE, folios, envíos |

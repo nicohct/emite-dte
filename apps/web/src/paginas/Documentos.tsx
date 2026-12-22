@@ -1,7 +1,8 @@
+import { Copy, Download, FilePlus2, FileText, Mail } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { get } from '../api';
-import { Aviso, Cargando, Estado } from '../componentes';
+import { Aviso, Cargando } from '../componentes';
 import {
   EN_PROCESO,
   ESTADOS,
@@ -14,15 +15,14 @@ import {
   sumarDias,
 } from '../formato';
 import { useCarga, useDiferido, useEmisor, useIntervalo, useSesion } from '../hooks';
-import {
-  BarraTotales,
-  SelectorColumnas,
-  Th,
-  mesActual,
-  useColumnas,
-  type Columna,
-} from '../listados';
+import { BarraTotales, mesActual } from '../listados';
 import type { DteListado, Pagina } from '../tipos';
+import { Boton } from '../ui/boton';
+import { CabeceraPagina } from '../ui/cabecera';
+import { Entrada } from '../ui/campo';
+import { EstadoSii } from '../ui/insignia';
+import { TablaDatos, type ColumnaTabla } from '../ui/tabla-datos';
+import { EstadoVacio } from '../ui/vacio';
 import { EnviarCorreo, EnviarVarios, enviable } from './EnviarCorreo';
 
 const GRUPOS_ESTADO: Record<string, { texto: string; estados: string }> = {
@@ -39,24 +39,6 @@ const GRUPOS_ESTADO: Record<string, { texto: string; estados: string }> = {
 };
 
 const FORMAS_PAGO: Record<number, string> = { 1: 'Contado', 2: 'Crédito', 3: 'Sin costo' };
-
-const COLUMNAS: Columna[] = [
-  { clave: 'fecha', titulo: 'Fecha', orden: 'fecha' },
-  { clave: 'documento', titulo: 'Documento', orden: 'tipo' },
-  { clave: 'folio', titulo: 'Folio', orden: 'folio', num: true },
-  { clave: 'receptor', titulo: 'Receptor', orden: 'receptor' },
-  { clave: 'neto', titulo: 'Neto', num: true },
-  { clave: 'iva', titulo: 'IVA', num: true },
-  { clave: 'total', titulo: 'Total', orden: 'total', num: true },
-  { clave: 'estado', titulo: 'Estado SII', orden: 'estado' },
-  { clave: 'seguimiento', titulo: 'Seguimiento' },
-  { clave: 'correo', titulo: 'Correo' },
-  { clave: 'vencimiento', titulo: 'Vencimiento', orden: 'vencimiento' },
-  { clave: 'pago', titulo: 'Pago' },
-  { clave: 'creado', titulo: 'Creado', orden: 'creado' },
-  { clave: 'origen', titulo: 'Origen' },
-];
-const POR_OMISION = ['fecha', 'documento', 'folio', 'receptor', 'total', 'estado', 'seguimiento'];
 
 /** Parámetros del filtro que viajan en la URL y van tal cual a la API. */
 const PARAMETROS = [
@@ -99,7 +81,7 @@ const VISTAS: Array<{ nombre: string; params: Record<string, string> }> = [
 
 export function Documentos() {
   const { emisor } = useEmisor();
-  const emite = useSesion().puede('dte:emitir');
+  const emite = useSesion().tiene('ventas:crear');
   const navegar = useNavigate();
   const [params, setParams] = useSearchParams();
   const filtro = (clave: string) => params.get(clave) ?? '';
@@ -131,11 +113,6 @@ export function Documentos() {
   );
   const orden = filtro('orden') || 'fecha';
   const direccion = (filtro('direccion') || 'desc') as 'asc' | 'desc';
-  const { columnas, visibles, alternar, restablecer } = useColumnas(
-    'documentos.2',
-    COLUMNAS,
-    POR_OMISION,
-  );
 
   const consulta = new URLSearchParams({ emisorId: emisor.id });
   for (const p of PARAMETROS) if (filtro(p)) consulta.set(p, filtro(p));
@@ -159,13 +136,6 @@ export function Documentos() {
   const [enviandoVarios, setEnviandoVarios] = useState(false);
   const enviables = filas.filter(enviable);
   const seleccion = enviables.filter((d) => marcados.has(d.id));
-  const alternarMarca = (id: string) =>
-    setMarcados((m) => {
-      const n = new Set(m);
-      if (n.has(id)) n.delete(id);
-      else n.add(id);
-      return n;
-    });
   // Mientras haya documentos esperando al SII, se refresca solo.
   useIntervalo(
     lista.recargar,
@@ -205,327 +175,347 @@ export function Documentos() {
   };
   const hayFiltros = [...params.keys()].length > 0 || q !== '';
 
-  const celda = (c: Columna, d: DteListado) => {
-    switch (c.clave) {
-      case 'fecha':
-        return fecha(d.fechaEmision);
-      case 'documento':
-        return TIPO_CORTO[d.tipoDte] ?? d.tipoDte;
-      case 'folio':
-        return <span className="mono">{d.folio ?? '—'}</span>;
-      case 'receptor':
-        return (
-          <>
-            {d.receptorSnapshot.razonSocial}
-            <div className="tenue">{rut(d.receptorSnapshot.rut)}</div>
-          </>
-        );
-      case 'neto':
-        return pesos(d.montoNeto);
-      case 'iva':
-        return pesos(d.iva);
-      case 'total':
-        return pesos(d.montoTotal);
-      case 'estado':
-        return <Estado estado={d.estado} detalle={d.estadoSiiDetalle} />;
-      case 'seguimiento':
-        return <Seguimiento dte={d} />;
-      case 'correo':
-        return (
-          <span className="tenue" title={d.enviadoReceptorEn ? fechaHora(d.enviadoReceptorEn) : ''}>
-            {d.enviadoReceptorEn ? 'Enviado' : ''}
-          </span>
-        );
-      case 'vencimiento':
-        return <span className="tenue">{d.fechaVencimiento ? fecha(d.fechaVencimiento) : ''}</span>;
-      case 'pago':
-        return <span className="tenue">{FORMAS_PAGO[d.formaPago] ?? d.formaPago}</span>;
-      case 'creado':
-        return <span className="tenue">{fechaHora(d.createdAt)}</span>;
-      case 'origen':
-        return <span className="tenue">{d.origen === 'propio' ? '' : d.origen}</span>;
-      default:
-        return null;
-    }
-  };
+  const tenue = 'text-muted-foreground';
+  const columnas: ColumnaTabla<DteListado>[] = [
+    { clave: 'fecha', titulo: 'Fecha', orden: 'fecha', celda: (d) => fecha(d.fechaEmision) },
+    {
+      clave: 'documento',
+      titulo: 'Documento',
+      orden: 'tipo',
+      fija: true,
+      celda: (d) => TIPO_CORTO[d.tipoDte] ?? d.tipoDte,
+    },
+    {
+      clave: 'folio',
+      titulo: 'Folio',
+      orden: 'folio',
+      numero: true,
+      fija: true,
+      celda: (d) => <span className="font-mono">{d.folio ?? '—'}</span>,
+    },
+    {
+      clave: 'receptor',
+      titulo: 'Receptor',
+      orden: 'receptor',
+      principal: true,
+      celda: (d) => (
+        <div className="grid">
+          <span>{d.receptorSnapshot.razonSocial}</span>
+          <span className={`text-xs ${tenue}`}>{rut(d.receptorSnapshot.rut)}</span>
+        </div>
+      ),
+    },
+    { clave: 'neto', titulo: 'Neto', numero: true, oculta: true, celda: (d) => pesos(d.montoNeto) },
+    { clave: 'iva', titulo: 'IVA', numero: true, oculta: true, celda: (d) => pesos(d.iva) },
+    {
+      clave: 'total',
+      titulo: 'Total',
+      orden: 'total',
+      numero: true,
+      celda: (d) => pesos(d.montoTotal),
+    },
+    {
+      clave: 'estado',
+      titulo: 'Estado SII',
+      orden: 'estado',
+      celda: (d) => <EstadoSii estado={d.estado} detalle={d.estadoSiiDetalle} />,
+    },
+    { clave: 'seguimiento', titulo: 'Seguimiento', celda: (d) => <Seguimiento dte={d} /> },
+    {
+      clave: 'correo',
+      titulo: 'Correo',
+      oculta: true,
+      celda: (d) => (
+        <span className={tenue} title={d.enviadoReceptorEn ? fechaHora(d.enviadoReceptorEn) : ''}>
+          {d.enviadoReceptorEn ? 'Enviado' : ''}
+        </span>
+      ),
+    },
+    {
+      clave: 'vencimiento',
+      titulo: 'Vencimiento',
+      orden: 'vencimiento',
+      oculta: true,
+      celda: (d) => (d.fechaVencimiento ? fecha(d.fechaVencimiento) : ''),
+    },
+    {
+      clave: 'pago',
+      titulo: 'Pago',
+      oculta: true,
+      celda: (d) => FORMAS_PAGO[d.formaPago] ?? d.formaPago,
+    },
+    {
+      clave: 'creado',
+      titulo: 'Creado',
+      orden: 'creado',
+      oculta: true,
+      celda: (d) => fechaHora(d.createdAt),
+    },
+    {
+      clave: 'origen',
+      titulo: 'Origen',
+      oculta: true,
+      celda: (d) => (d.origen === 'propio' ? '' : d.origen),
+    },
+  ];
+  const enviablesIds = new Set(enviables.map((d) => d.id));
+  const claseSelect = 'h-9 rounded-md border border-input bg-background px-2 text-sm';
+  const fechaEn = (clave: string, texto: string) => (
+    <label className="flex items-center gap-2 text-sm">
+      {texto}
+      <Entrada
+        type="date"
+        className="w-auto"
+        value={filtro(clave)}
+        onChange={(e) => poner(clave, e.target.value)}
+      />
+    </label>
+  );
 
   return (
-    <div className="pila ancha">
-      <div className="titulo">
-        <h1>Documentos</h1>
-        <div className="acciones">
-          <a className="boton" href={`/api/v1/dtes/exportar?${base}`} download="documentos.csv">
-            Exportar CSV
-          </a>
-          <SelectorColumnas
-            todas={COLUMNAS}
-            visibles={visibles}
-            alternar={alternar}
-            restablecer={restablecer}
-          />
-          <Link to="/documentos/sin-xml" className="boton">
-            Sin XML
-          </Link>
-          {emite && (
-            <Link to="/emitir" className="boton primario">
-              + Emitir documento
-            </Link>
-          )}
-        </div>
-      </div>
-      <div className="vistas">
-        <span className="tenue">Vistas:</span>
+    <div className="ui mx-auto grid w-full gap-4">
+      <CabeceraPagina
+        titulo="Documentos"
+        descripcion="Lo emitido y su camino: el SII, el correo al cliente y su acuse de recibo."
+        acciones={
+          <>
+            <Boton asChild>
+              <a href={`/api/v1/dtes/exportar?${base}`} download="documentos.csv">
+                <Download aria-hidden />
+                Exportar CSV
+              </a>
+            </Boton>
+            <Boton asChild>
+              <Link to="/documentos/sin-xml">Sin XML</Link>
+            </Boton>
+            {emite && (
+              <Boton asChild variante="primario">
+                <Link to="/emitir">
+                  <FilePlus2 aria-hidden />
+                  Emitir documento
+                </Link>
+              </Boton>
+            )}
+          </>
+        }
+      />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        <span className={tenue}>Vistas:</span>
         {VISTAS.map((v) => (
-          <button key={v.nombre} className="enlace" onClick={() => aplicarVista(v.params)}>
+          <Boton
+            key={v.nombre}
+            variante="enlace"
+            tamano="chico"
+            className="px-0"
+            onClick={() => aplicarVista(v.params)}
+          >
             {v.nombre}
-          </button>
+          </Boton>
         ))}
         {hayFiltros && (
-          <button className="enlace" onClick={limpiar}>
+          <Boton variante="enlace" tamano="chico" className="px-0" onClick={limpiar}>
             Limpiar filtros
-          </button>
+          </Boton>
         )}
       </div>
-      <div className="filtros">
-        <input
-          type="search"
-          placeholder="Cliente o RUT…"
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
-            poner('q', e.target.value);
-          }}
-        />
-        <select
-          value={filtro('tipo')}
-          onChange={(e) => poner('tipo', e.target.value)}
-          aria-label="Tipo"
-        >
-          <option value="">Todos los tipos</option>
-          {[33, 34, 52, 56, 61, 39, 41].map((t) => (
-            <option key={t} value={t}>
-              {TIPO_CORTO[t] ?? t}
-            </option>
-          ))}
-        </select>
-        <select
-          value={filtro('estado')}
-          onChange={(e) => poner('estado', e.target.value)}
-          aria-label="Estado"
-        >
-          {Object.entries(GRUPOS_ESTADO).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v.texto}
-            </option>
-          ))}
-        </select>
-        <label>
-          Desde{' '}
-          <input
-            type="date"
-            value={filtro('desde')}
-            onChange={(e) => poner('desde', e.target.value)}
-          />
-        </label>
-        <label>
-          Hasta{' '}
-          <input
-            type="date"
-            value={filtro('hasta')}
-            onChange={(e) => poner('hasta', e.target.value)}
-          />
-        </label>
-        <input
-          className="corto"
-          inputMode="numeric"
-          placeholder="Folio"
-          value={filtro('folio')}
-          onChange={(e) => poner('folio', e.target.value.replace(/\D/g, ''))}
-        />
-        <button className="enlace" onClick={() => setMasFiltros((m) => !m)}>
-          {masFiltros ? 'Menos filtros' : 'Más filtros'}
-        </button>
-      </div>
-      {masFiltros && (
-        <div className="filtros">
-          <label>
-            Mes{' '}
-            <input
-              type="month"
-              value={filtro('periodo')}
-              onChange={(e) => poner('periodo', e.target.value)}
-            />
-          </label>
-          <input
-            className="corto"
-            inputMode="numeric"
-            placeholder="Total desde"
-            value={filtro('monto_min')}
-            onChange={(e) => poner('monto_min', e.target.value.replace(/\D/g, ''))}
-          />
-          <input
-            className="corto"
-            inputMode="numeric"
-            placeholder="Total hasta"
-            value={filtro('monto_max')}
-            onChange={(e) => poner('monto_max', e.target.value.replace(/\D/g, ''))}
-          />
-          <input
-            type="search"
-            placeholder="Producto (código o nombre)…"
-            value={filtro('producto')}
-            onChange={(e) => poner('producto', e.target.value)}
-          />
-          <select
-            value={filtro('correo')}
-            onChange={(e) => poner('correo', e.target.value)}
-            aria-label="Correo"
-          >
-            <option value="">Correo: todos</option>
-            <option value="si">Enviados por correo</option>
-            <option value="no">Sin enviar por correo</option>
-          </select>
-          <select
-            value={filtro('forma_pago')}
-            onChange={(e) => poner('forma_pago', e.target.value)}
-            aria-label="Forma de pago"
-          >
-            <option value="">Pago: todos</option>
-            <option value="1">Contado</option>
-            <option value="2">Crédito</option>
-            <option value="3">Sin costo</option>
-          </select>
-          <label>
-            Vence desde{' '}
-            <input
-              type="date"
-              value={filtro('vence_desde')}
-              onChange={(e) => poner('vence_desde', e.target.value)}
-            />
-          </label>
-          <label>
-            Vence hasta{' '}
-            <input
-              type="date"
-              value={filtro('vence_hasta')}
-              onChange={(e) => poner('vence_hasta', e.target.value)}
-            />
-          </label>
-          <input
-            className="corto"
-            placeholder="Ref. tipo (801, COT)"
-            value={filtro('ref_tipo')}
-            maxLength={3}
-            onChange={(e) => poner('ref_tipo', e.target.value.toUpperCase())}
-          />
-          <input
-            className="corto"
-            placeholder="Ref. folio"
-            value={filtro('ref_folio')}
-            onChange={(e) => poner('ref_folio', e.target.value)}
-          />
-          <select
-            value={filtro('origen')}
-            onChange={(e) => poner('origen', e.target.value)}
-            aria-label="Origen"
-          >
-            <option value="">Origen: todos</option>
-            <option value="propio">Emitidos aquí</option>
-            <option value="SISTEMA_ANTERIOR">Importados de otro sistema</option>
-            <option value="SII_GRATUITO">Del sistema gratuito del SII</option>
-          </select>
-        </div>
-      )}
       <BarraTotales ruta={`/dtes/resumen?${base}`} />
       <Aviso>{lista.error}</Aviso>
-      {emite && seleccion.length > 0 && (
-        <div className="acciones">
-          <span className="tenue">{seleccion.length} seleccionado(s)</span>
-          <button onClick={() => setMarcados(new Set())}>Quitar selección</button>
-          <button className="primario" onClick={() => setEnviandoVarios(true)}>
-            ✉ Enviar por correo
-          </button>
-        </div>
-      )}
       {lista.cargando && !lista.datos && <Cargando />}
-      <div className="tabla-desplazable">
-        <table>
-          <thead>
-            <tr>
-              {emite && (
-                <th>
-                  <input
-                    type="checkbox"
-                    aria-label="Seleccionar los aceptados visibles"
-                    title="Seleccionar los aceptados visibles, para reenviarlos por correo"
-                    checked={enviables.length > 0 && seleccion.length === enviables.length}
-                    onChange={(e) =>
-                      setMarcados(
-                        e.target.checked ? new Set(enviables.map((d) => d.id)) : new Set(),
-                      )
-                    }
-                  />
-                </th>
-              )}
-              {columnas.map((c) => (
-                <Th
-                  key={c.clave}
-                  columna={c}
-                  orden={orden}
-                  direccion={direccion}
-                  alOrdenar={ordenarPor}
-                />
+      <TablaDatos
+        clave="documentos"
+        columnas={columnas}
+        filas={filas}
+        idDe={(d) => d.id}
+        etiquetaDe={(d) => `${TIPO_CORTO[d.tipoDte] ?? d.tipoDte} ${d.folio ?? 'borrador'}`}
+        orden={orden}
+        direccion={direccion}
+        alOrdenar={ordenarPor}
+        alAbrirFila={(d) => navegar(`/documentos/${d.id}`)}
+        {...(emite
+          ? {
+              // Sólo los aceptados se reenvían por correo: el resto no se marca.
+              seleccion: marcados,
+              alSeleccionar: (n: Set<string>) =>
+                setMarcados(new Set([...n].filter((id) => enviablesIds.has(id)))),
+              accionesSeleccion: () => (
+                <Boton variante="primario" tamano="chico" onClick={() => setEnviandoVarios(true)}>
+                  <Mail aria-hidden />
+                  Enviar {seleccion.length} por correo
+                </Boton>
+              ),
+            }
+          : {})}
+        accionesFila={(d) =>
+          emite
+            ? [
+                {
+                  texto: 'Duplicar',
+                  icono: Copy,
+                  alElegir: () => navegar(`/emitir?duplicar=${d.id}`),
+                },
+                ...(enviable(d)
+                  ? [{ texto: 'Enviar por correo', icono: Mail, alElegir: () => setCorreoDe(d) }]
+                  : []),
+              ]
+            : []
+        }
+        cargando={lista.cargando}
+        filtros={
+          <>
+            <Entrada
+              type="search"
+              className="max-w-xs"
+              aria-label="Buscar"
+              placeholder="Cliente o RUT…"
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value);
+                poner('q', e.target.value);
+              }}
+            />
+            <select
+              aria-label="Tipo"
+              className={claseSelect}
+              value={filtro('tipo')}
+              onChange={(e) => poner('tipo', e.target.value)}
+            >
+              <option value="">Todos los tipos</option>
+              {[33, 34, 52, 56, 61, 39, 41].map((t) => (
+                <option key={t} value={t}>
+                  {TIPO_CORTO[t] ?? t}
+                </option>
               ))}
-              {emite && <th />}
-            </tr>
-          </thead>
-          <tbody>
-            {filas.map((d) => (
-              <tr key={d.id} className="clicable" onClick={() => navegar(`/documentos/${d.id}`)}>
-                {emite && (
-                  <td onClick={(e) => e.stopPropagation()}>
-                    {enviable(d) && (
-                      <input
-                        type="checkbox"
-                        aria-label={`Seleccionar folio ${d.folio}`}
-                        checked={marcados.has(d.id)}
-                        onChange={() => alternarMarca(d.id)}
-                      />
-                    )}
-                  </td>
-                )}
-                {columnas.map((c) => (
-                  <td key={c.clave} className={c.num ? 'num' : undefined}>
-                    {celda(c, d)}
-                  </td>
-                ))}
-                {emite && (
-                  <td onClick={(e) => e.stopPropagation()}>
-                    {enviable(d) && (
-                      <button
-                        className="boton-icono"
-                        title="Enviar por correo"
-                        aria-label={`Enviar folio ${d.folio} por correo`}
-                        onClick={() => setCorreoDe(d)}
-                      >
-                        ✉
-                      </button>
-                    )}
-                  </td>
-                )}
-              </tr>
-            ))}
-            {lista.datos && filas.length === 0 && (
-              <tr>
-                <td colSpan={columnas.length + (emite ? 2 : 0)} className="tenue">
-                  No hay documentos con estos filtros.
-                </td>
-              </tr>
+            </select>
+            <select
+              aria-label="Estado"
+              className={claseSelect}
+              value={filtro('estado')}
+              onChange={(e) => poner('estado', e.target.value)}
+            >
+              {Object.entries(GRUPOS_ESTADO).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v.texto}
+                </option>
+              ))}
+            </select>
+            {fechaEn('desde', 'Desde')}
+            {fechaEn('hasta', 'Hasta')}
+            <Entrada
+              className="w-24"
+              inputMode="numeric"
+              aria-label="Folio"
+              placeholder="Folio"
+              value={filtro('folio')}
+              onChange={(e) => poner('folio', e.target.value.replace(/\D/g, ''))}
+            />
+            <Boton variante="enlace" tamano="chico" onClick={() => setMasFiltros((m) => !m)}>
+              {masFiltros ? 'Menos filtros' : 'Más filtros'}
+            </Boton>
+            {masFiltros && (
+              <div className="flex w-full flex-wrap items-center gap-2">
+                <label className="flex items-center gap-2 text-sm">
+                  Mes
+                  <Entrada
+                    type="month"
+                    className="w-auto"
+                    value={filtro('periodo')}
+                    onChange={(e) => poner('periodo', e.target.value)}
+                  />
+                </label>
+                <Entrada
+                  className="w-32"
+                  inputMode="numeric"
+                  aria-label="Total desde"
+                  placeholder="Total desde"
+                  value={filtro('monto_min')}
+                  onChange={(e) => poner('monto_min', e.target.value.replace(/\D/g, ''))}
+                />
+                <Entrada
+                  className="w-32"
+                  inputMode="numeric"
+                  aria-label="Total hasta"
+                  placeholder="Total hasta"
+                  value={filtro('monto_max')}
+                  onChange={(e) => poner('monto_max', e.target.value.replace(/\D/g, ''))}
+                />
+                <Entrada
+                  type="search"
+                  className="max-w-xs"
+                  aria-label="Producto"
+                  placeholder="Producto (código o nombre)…"
+                  value={filtro('producto')}
+                  onChange={(e) => poner('producto', e.target.value)}
+                />
+                <select
+                  aria-label="Correo"
+                  className={claseSelect}
+                  value={filtro('correo')}
+                  onChange={(e) => poner('correo', e.target.value)}
+                >
+                  <option value="">Correo: todos</option>
+                  <option value="si">Enviados por correo</option>
+                  <option value="no">Sin enviar por correo</option>
+                </select>
+                <select
+                  aria-label="Forma de pago"
+                  className={claseSelect}
+                  value={filtro('forma_pago')}
+                  onChange={(e) => poner('forma_pago', e.target.value)}
+                >
+                  <option value="">Pago: todos</option>
+                  <option value="1">Contado</option>
+                  <option value="2">Crédito</option>
+                  <option value="3">Sin costo</option>
+                </select>
+                {fechaEn('vence_desde', 'Vence desde')}
+                {fechaEn('vence_hasta', 'Vence hasta')}
+                <Entrada
+                  className="w-40"
+                  aria-label="Referencia, tipo"
+                  placeholder="Ref. tipo (801, COT)"
+                  value={filtro('ref_tipo')}
+                  maxLength={3}
+                  onChange={(e) => poner('ref_tipo', e.target.value.toUpperCase())}
+                />
+                <Entrada
+                  className="w-32"
+                  aria-label="Referencia, folio"
+                  placeholder="Ref. folio"
+                  value={filtro('ref_folio')}
+                  onChange={(e) => poner('ref_folio', e.target.value)}
+                />
+                <select
+                  aria-label="Origen"
+                  className={claseSelect}
+                  value={filtro('origen')}
+                  onChange={(e) => poner('origen', e.target.value)}
+                >
+                  <option value="">Origen: todos</option>
+                  <option value="propio">Emitidos aquí</option>
+                  <option value="SISTEMA_ANTERIOR">Importados de otro sistema</option>
+                  <option value="SII_GRATUITO">Del sistema gratuito del SII</option>
+                </select>
+              </div>
             )}
-          </tbody>
-        </table>
-      </div>
-      {cursor && <button onClick={() => void cargarMas()}>Cargar más</button>}
+          </>
+        }
+        vacio={
+          lista.datos && (
+            <EstadoVacio
+              icono={FileText}
+              titulo="No hay documentos con estos filtros"
+              descripcion={hayFiltros ? 'Pruebe con otros filtros o límpielos.' : undefined}
+            />
+          )
+        }
+        pie={
+          cursor && (
+            <Boton className="justify-self-start" onClick={() => void cargarMas()}>
+              Cargar más
+            </Boton>
+          )
+        }
+      />
       {correoDe && (
         <EnviarCorreo
           dte={correoDe}

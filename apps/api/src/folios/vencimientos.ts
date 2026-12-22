@@ -185,12 +185,14 @@ export function textoAviso(vigentes: Vencimiento[], url?: string): string {
   ].join('\n');
 }
 
-async function emisoresARevisar(
+/** Emisores de esos ambientes (o sólo uno) con sus CAF y certificado activo. También para Inicio. */
+export async function emisoresARevisar(
   prisma: PrismaClient,
   ambientes: Ambiente[],
+  emisorId?: string,
 ): Promise<EmisorRevisado[]> {
   const emisores = await prisma.emisor.findMany({
-    where: { ambiente: { in: ambientes } },
+    where: { ambiente: { in: ambientes }, ...(emisorId ? { id: emisorId } : {}) },
     orderBy: { razonSocial: 'asc' },
     select: {
       id: true,

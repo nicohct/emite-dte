@@ -14,12 +14,23 @@ import type {
 import { fechaChile } from '@emite-dte/dte-core';
 import { actorActual, exigirEmisor } from '../auth/contexto';
 import { PrismaService } from '../comun/comun.module';
-import { escribirCsv, fechaCsv } from '../comun/csv';
+import { auditar } from '../comun/auditoria';
+import {
+  columna,
+  decodificarCsv,
+  escribirCsv,
+  fechaCsv,
+  leerCsv,
+  numeroCsv,
+  sinEscape,
+} from '../comun/csv';
+import type { ResultadoImportacion } from '../empresas/empresas.service';
 import { argsPagina, pagina, type Paginacion } from '../comun/paginacion';
 import type { ProveedorSnapshot } from '../ordenes-compra/ordenes-compra.service';
 import { aplicarMovimiento, aplicarValor, costosDeCompra, efectoDe, valorDe } from './calculos';
 import type {
   ConsultaPreciosCompra,
+  DatosImportacionStock,
   DatosMovimiento,
   FiltroInventario,
 } from './inventario.schemas';
@@ -50,6 +61,7 @@ interface DteEmitido {
   emisorId: string;
   tipoDte: number;
   indTraslado: number | null;
+  devuelveStock?: boolean;
   fechaEmision: Date;
   items: Array<{ productoId: string | null; cantidad: Prisma.Decimal }>;
   referencias: Array<{ tipoDocRef: string; folioRef: string; codigoRef: number | null }>;
@@ -73,6 +85,22 @@ export interface PrecioCompra {
   precioUnitario: number;
   descuentoPct: number | null;
   cantidad: number;
+}
+
+export interface ProductoPorReponer extends ReturnType<typeof saldoPublico> {
+  stockMinimo: number;
+  /** Pendiente de recibir en órdenes de compra abiertas. */
+  enCamino: number;
+  /** Para llegar al doble del mínimo, descontando lo que viene. */
+  sugerido: number;
+  proveedor: { id: string; razonSocial: string; rut: string | null } | null;
+  ultimoPrecio: {
+    proveedorId: string;
+    proveedor: string;
+    moneda: string;
+    precioUnitario: number;
+    fecha: Date;
+  } | null;
 }
 
 /** Estados de la OC que cuentan como compra: no el borrador ni la anulada. */
@@ -132,7 +160,103 @@ export class InventarioService {
       for (const salida of salidas) {
         await this.revertir(tx, salida, { fecha: dte.fechaEmision, dteId: dte.id });
       }
+      // Lo que ya había vuelto con notas por devolución se deshace: la anulación devuelve todo
+      // lo vendido y no debe sumarse dos veces.
+      const devoluciones = await this.devolucionesPrevias(tx, dte.emisorId, efecto.documentos);
+      for (const d of devoluciones) {
+        await this.revertir(tx, d, {
+          fecha: dte.fechaEmision,
+          dteId: dte.id,
+          nota: 'Devolución incluida en la anulación',
+        });
+      }
+    } else if (efecto.tipo === 'devolucion_parcial') {
+      await this.devolverParcial(tx, dte, efecto.documentos);
     }
+  }
+
+  /**
+   * Nota de crédito por devolución: cada línea con un producto que lleva inventario vuelve al stock
+   * al costo con que salió en los documentos citados, sin pasar de lo que se sacó menos lo que ya
+   * volvió con otras notas. Lo que no se puede devolver (nada vendido, ya devuelto) se omite.
+   */
+  private async devolverParcial(
+    tx: Tx,
+    dte: DteEmitido,
+    documentos: Array<{ tipoDte: number; folio: number }>,
+  ): Promise<void> {
+    const citados = await tx.dte.findMany({
+      where: {
+        emisorId: dte.emisorId,
+        OR: documentos.map((d) => ({ tipoDte: d.tipoDte, folio: d.folio })),
+      },
+      select: { id: true, tipoDte: true, folio: true },
+    });
+    if (citados.length === 0) return;
+    const salidas = await tx.movimientoInventario.findMany({
+      where: { dteId: { in: citados.map((c) => c.id) }, tipo: 'salida_venta', reversadoPor: null },
+    });
+    const vendido = new Map<string, { cantidad: number; valor: number }>();
+    for (const m of salidas) {
+      const v = vendido.get(m.productoId) ?? { cantidad: 0, valor: 0 };
+      const cantidad = -Number(m.cantidad);
+      vendido.set(m.productoId, {
+        cantidad: v.cantidad + cantidad,
+        valor: v.valor + cantidad * Number(m.costoUnitario),
+      });
+    }
+    const yaDevuelto = new Map<string, number>();
+    for (const m of await this.devolucionesPrevias(tx, dte.emisorId, documentos, dte.id)) {
+      yaDevuelto.set(m.productoId, (yaDevuelto.get(m.productoId) ?? 0) + Number(m.cantidad));
+    }
+    const glosa = citados.map((c) => `${c.tipoDte} N° ${c.folio}`).join(', ');
+    for (const item of dte.items) {
+      if (!item.productoId) continue;
+      const v = vendido.get(item.productoId);
+      if (!v || v.cantidad <= 0) continue;
+      const disponible = v.cantidad - (yaDevuelto.get(item.productoId) ?? 0);
+      const cantidad = Math.min(Number(item.cantidad), disponible);
+      if (cantidad <= 1e-9) continue;
+      await this.mover(tx, {
+        emisorId: dte.emisorId,
+        productoId: item.productoId,
+        fecha: dte.fechaEmision,
+        tipo: 'devolucion_venta',
+        cantidad,
+        costoUnitario: v.valor / v.cantidad,
+        dteId: dte.id,
+        nota: `Devolución de ${glosa}`,
+      });
+      yaDevuelto.set(item.productoId, (yaDevuelto.get(item.productoId) ?? 0) + cantidad);
+    }
+  }
+
+  /**
+   * Entradas por devolución vigentes de las notas de crédito que citan esos documentos (sin
+   * contar la nota `excluir`).
+   */
+  private async devolucionesPrevias(
+    tx: Tx,
+    emisorId: string,
+    documentos: Array<{ tipoDte: number; folio: number }>,
+    excluir?: string,
+  ): Promise<MovimientoInventario[]> {
+    const referencias = await tx.dteReferencia.findMany({
+      where: {
+        OR: documentos.map((d) => ({ tipoDocRef: String(d.tipoDte), folioRef: String(d.folio) })),
+        dte: { emisorId, devuelveStock: true, ...(excluir ? { id: { not: excluir } } : {}) },
+      },
+      select: { dteId: true },
+    });
+    if (referencias.length === 0) return [];
+    return tx.movimientoInventario.findMany({
+      where: {
+        dteId: { in: [...new Set(referencias.map((r) => r.dteId))] },
+        tipo: 'devolucion_venta',
+        reversadoPor: null,
+      },
+      orderBy: { createdAt: 'asc' },
+    });
   }
 
   /**
@@ -415,6 +539,103 @@ export class InventarioService {
     return movimientoPublico(movimiento);
   }
 
+  /**
+   * Stock inicial de muchos productos desde un CSV (`codigo`, `cantidad`, `costo_unitario`). Cada
+   * fila va en su propia transacción: una fila con error no impide las demás. Un bien que todavía
+   * no lleva inventario pasa a llevarlo (es lo que se pide al cargar su stock); un servicio, un
+   * producto fusionado o uno que ya tiene movimientos se rechaza. En el resultado, `creadas`
+   * cuenta los stocks cargados y `actualizadas`, los productos que empezaron a llevar inventario.
+   */
+  async importarStockInicial(datos: DatosImportacionStock): Promise<ResultadoImportacion> {
+    exigirEmisor(datos.emisorId);
+    const csv = leerCsv(decodificarCsv(Buffer.from(datos.csvBase64, 'base64')));
+    const faltan = [
+      ['codigo', 'sku', 'cod'],
+      ['cantidad', 'stock', 'stock_inicial'],
+      ['costo_unitario', 'costo', 'costo_promedio'],
+    ].filter((nombres) => !nombres.some((c) => csv.encabezados.includes(c)));
+    if (faltan.length > 0) {
+      throw new BadRequestException({
+        error: {
+          code: 'CSV_COLUMNAS',
+          message: `El CSV debe tener las columnas ${faltan.map((n) => `"${n[0]}"`).join(', ')}`,
+        },
+      });
+    }
+    const fecha = dia(datos.fecha ?? fechaChile());
+    const resultado: ResultadoImportacion = {
+      filas: csv.filas.length,
+      creadas: 0,
+      actualizadas: 0,
+      errores: [],
+      simulado: datos.simular,
+    };
+    const vistos = new Set<string>();
+    for (const fila of csv.filas) {
+      try {
+        const v = fila.valores;
+        const codigo = sinEscape(columna(v, 'codigo', 'sku', 'cod'));
+        if (!codigo) throw new Error('Falta el código');
+        if (vistos.has(codigo)) throw new Error(`Código ${codigo} repetido en el archivo`);
+        vistos.add(codigo);
+        const cantidad = numeroCsv(columna(v, 'cantidad', 'stock', 'stock_inicial'));
+        const costo = numeroCsv(columna(v, 'costo_unitario', 'costo', 'costo_promedio'));
+        if (cantidad === undefined || !Number.isFinite(cantidad) || cantidad <= 0) {
+          throw new Error('La cantidad debe ser un número mayor que cero');
+        }
+        if (costo === undefined || !Number.isFinite(costo) || costo < 0 || costo >= 1e12) {
+          throw new Error('Falta el costo unitario (pesos por unidad, cero o más)');
+        }
+        await this.prisma.cliente.$transaction(async (tx) => {
+          const encontrado = await tx.producto.findUnique({
+            where: { emisorId_codigo: { emisorId: datos.emisorId, codigo } },
+            select: { id: true },
+          });
+          if (!encontrado) throw new Error(`No existe el producto ${codigo}`);
+          const producto = (await this.bloquear(tx, encontrado.id))!;
+          if (producto.fusionadoEnId) {
+            throw new Error(`${codigo} fue fusionado en otro producto: cargue el stock en ese`);
+          }
+          if (producto.tipo !== 'bien') throw new Error(`${codigo} es un servicio: no lleva stock`);
+          const previos = await tx.movimientoInventario.count({
+            where: { productoId: producto.id },
+          });
+          if (previos > 0) {
+            throw new Error(`${codigo} ya tiene movimientos: corrija con un ajuste`);
+          }
+          if (!producto.controlaStock) {
+            resultado.actualizadas += 1;
+            if (!datos.simular) {
+              const activado = await tx.producto.update({
+                where: { id: producto.id },
+                data: { controlaStock: true },
+              });
+              await auditar(tx, 'productos', producto.id, 'actualizar', producto, activado);
+            }
+          }
+          if (!datos.simular) {
+            await this.mover(tx, {
+              emisorId: datos.emisorId,
+              productoId: producto.id,
+              fecha,
+              tipo: 'stock_inicial',
+              cantidad: redondear6(cantidad),
+              costoUnitario: costo,
+              nota: 'Stock inicial desde CSV',
+            });
+          }
+          resultado.creadas += 1;
+        });
+      } catch (error) {
+        resultado.errores.push({
+          fila: fila.numero,
+          mensaje: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return resultado;
+  }
+
   /** Último precio de cada proveedor, el más reciente primero (para la OC y la ficha). */
   async preciosCompra(consulta: ConsultaPreciosCompra): Promise<PrecioCompra[]> {
     exigirEmisor(consulta.emisorId);
@@ -465,6 +686,77 @@ export class InventarioService {
       });
     }
     return precios;
+  }
+
+  /**
+   * «Por reponer»: productos activos que llevan inventario con stock mínimo y stock igual o bajo
+   * él. Sugiere comprar hasta el doble del mínimo, descontando lo que viene en órdenes de compra
+   * abiertas, y trae el último precio pagado (al proveedor preferido si lo tiene).
+   */
+  async porReponer(emisorId: string): Promise<ProductoPorReponer[]> {
+    exigirEmisor(emisorId);
+    const productos = await this.prisma.cliente.producto.findMany({
+      where: {
+        emisorId,
+        controlaStock: true,
+        activo: true,
+        fusionadoEnId: null,
+        stockMinimo: { not: null },
+      },
+      include: { proveedorPreferido: { select: { id: true, razonSocial: true, rut: true } } },
+      orderBy: [{ nombre: 'asc' }, { id: 'asc' }],
+    });
+    const bajos = productos.filter((p) => Number(p.stock) <= Number(p.stockMinimo));
+    if (bajos.length === 0) return [];
+    const abiertas = await this.prisma.cliente.ordenCompraItem.findMany({
+      where: {
+        productoId: { in: bajos.map((p) => p.id) },
+        ordenCompra: {
+          emisorId,
+          estado: { in: ['borrador', 'enviada', 'confirmada', 'recibida_parcial'] },
+        },
+      },
+      select: { productoId: true, cantidad: true, cantidadRecibida: true },
+    });
+    const enCamino = new Map<string, number>();
+    for (const l of abiertas) {
+      const falta = Math.max(0, Number(l.cantidad) - Number(l.cantidadRecibida));
+      enCamino.set(l.productoId!, (enCamino.get(l.productoId!) ?? 0) + falta);
+    }
+    const resultado: ProductoPorReponer[] = [];
+    for (const p of bajos) {
+      const minimo = Number(p.stockMinimo);
+      const stock = Number(p.stock);
+      const viene = redondear6(enCamino.get(p.id) ?? 0);
+      const [ultimo] = await this.preciosCompra({
+        emisorId,
+        productoId: p.id,
+        ...(p.proveedorPreferidoId ? { proveedorId: p.proveedorPreferidoId } : {}),
+      });
+      resultado.push({
+        ...saldoPublico(p),
+        stockMinimo: minimo,
+        enCamino: viene,
+        sugerido: Math.max(0, Math.ceil(redondear6(2 * minimo - stock - viene))),
+        proveedor: p.proveedorPreferido
+          ? {
+              id: p.proveedorPreferido.id,
+              razonSocial: p.proveedorPreferido.razonSocial,
+              rut: p.proveedorPreferido.rut,
+            }
+          : null,
+        ultimoPrecio: ultimo
+          ? {
+              proveedorId: ultimo.proveedorId,
+              proveedor: ultimo.proveedor,
+              moneda: ultimo.moneda,
+              precioUnitario: ultimo.precioUnitario,
+              fecha: ultimo.fecha,
+            }
+          : null,
+      });
+    }
+    return resultado;
   }
 
   /** Productos que llevan inventario, resolviendo los fusionados en su destino. */

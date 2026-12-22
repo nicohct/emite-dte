@@ -14,7 +14,7 @@ import {
 } from '../emision/modelo';
 import { hoyChile, pesos, rut, sumarDias } from '../formato';
 import { useEmisor, useSesion } from '../hooks';
-import type { Cotizacion, Empresa } from '../tipos';
+import type { Cotizacion, Empresa, Emisor } from '../tipos';
 import { FormEmpresa } from './Empresas';
 
 interface FormCotizacion {
@@ -33,11 +33,12 @@ interface FormCotizacion {
   ocFecha: string;
 }
 
-function formInicial(): FormCotizacion {
+/** Cotización en blanco con la vigencia y las condiciones por omisión de los datos del emisor. */
+function formInicial(emisor?: Pick<Emisor, 'condicionesCotizacion' | 'vigenciaCotizacionDias'>) {
   const hoy = hoyChile();
-  return {
+  const form: FormCotizacion = {
     fechaEmision: hoy,
-    vigenteHasta: sumarDias(hoy, 30),
+    vigenteHasta: sumarDias(hoy, emisor?.vigenciaCotizacionDias ?? 30),
     formaPago: 1,
     receptorRut: '',
     direccionId: '',
@@ -45,11 +46,12 @@ function formInicial(): FormCotizacion {
     lineas: [lineaVacia()],
     descuentoGlobalPct: '',
     preciosConIva: false,
-    condiciones: '',
+    condiciones: emisor?.condicionesCotizacion ?? '',
     observaciones: '',
     ocNumero: '',
     ocFecha: '',
   };
+  return form;
 }
 
 function formDesdeCotizacion(c: Cotizacion, cliente: Empresa | null): FormCotizacion {
@@ -98,10 +100,10 @@ function comoDte(f: FormCotizacion): FormDte {
 
 export function Cotizar() {
   const { emisor } = useEmisor();
-  const creaClientes = useSesion().puede('catalogo:escribir');
+  const creaClientes = useSesion().tiene('ventas:crear');
   const navegar = useNavigate();
   const { id: editarId } = useParams();
-  const [form, setForm] = useState<FormCotizacion>(formInicial);
+  const [form, setForm] = useState<FormCotizacion>(() => formInicial(emisor));
   const [cliente, setCliente] = useState<Empresa | null>(null);
   const [nuevoCliente, setNuevoCliente] = useState(false);
   const [cargando, setCargando] = useState(!!editarId);

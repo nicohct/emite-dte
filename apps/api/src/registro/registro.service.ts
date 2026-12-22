@@ -17,6 +17,7 @@ import {
   type ResultadoCuadratura,
   type VentaPropia,
 } from './cuadratura';
+import { pasosCierre, type CierreMes } from './cierre';
 import { generarExcel, type HojaExcel } from './excel';
 import {
   CONFIG_IVA_POR_OMISION,
@@ -799,6 +800,67 @@ export class RegistroService {
   }
 
   // --- IVA ------------------------------------------------------------------------------------
+
+  /** Asistente «Cerrar mes»: el estado de cada paso del cierre del período (sólo producción). */
+  async cierre(emisorId: string, periodo: string): Promise<CierreMes> {
+    const { desde, hasta } = rangoDelMes(periodo);
+    const local = rangoDelMesLocal(periodo);
+    const hoy = new Date(`${fechaChile()}T00:00:00Z`);
+    const [p, calculo, estados, porDecidir, vencidos] = await Promise.all([
+      this.obtenerPeriodo(emisorId, periodo),
+      this.iva(emisorId, periodo),
+      this.prisma.cliente.dte.groupBy({
+        by: ['estado'],
+        where: { emisorId, ambiente: AMBIENTE, fechaEmision: { gte: desde, lte: hasta } },
+        _count: { _all: true },
+      }),
+      this.prisma.cliente.dteRecibido.count({
+        where: {
+          emisorId,
+          ambiente: AMBIENTE,
+          estado: 'pendiente',
+          recibidoEn: { gte: local.desde, lt: local.hasta },
+          plazoReclamo: { gte: hoy },
+        },
+      }),
+      this.prisma.cliente.dteRecibido.count({
+        where: {
+          emisorId,
+          ambiente: AMBIENTE,
+          estado: 'pendiente',
+          recibidoEn: { gte: local.desde, lt: local.hasta },
+          plazoReclamo: { lt: hoy },
+        },
+      }),
+    ]);
+    const cuenta = (...e: string[]) =>
+      estados.filter((x) => e.includes(x.estado)).reduce((s, x) => s + x._count._all, 0);
+    const ventasSii = p.secciones.find((s) => s.operacion === 'ventas' && s.estado === 'REGISTRO');
+    const declarado = p.f29?.declarado as { total?: number; fecha?: string } | null | undefined;
+    return pasosCierre({
+      periodo,
+      ventas: {
+        cargado: !!ventasSii && (!!ventasSii.detalleEn || !!ventasSii.resumenSii),
+        descuadres: ventasSii
+          ? ventasSii.cuadratura.monto_distinto + ventasSii.cuadratura.solo_sii
+          : 0,
+        soloPropios: p.soloPropio.ventas.length,
+        enProceso: cuenta('emitido', 'enviado_sii'),
+        rechazados: cuenta('rechazado'),
+        borradores: cuenta('borrador'),
+      },
+      compras: {
+        cargado: calculo.fuentes.compras !== 'ninguna',
+        pendientes: calculo.porDecidir.documentos,
+        ivaPendiente: calculo.porDecidir.iva,
+      },
+      recibidos: { porDecidir, vencidos },
+      iva: calculo,
+      declarado: declarado
+        ? { total: declarado.total ?? null, fecha: declarado.fecha ?? null }
+        : null,
+    });
+  }
 
   async iva(emisorId: string, periodo: string): Promise<CalculoIva> {
     const emisor = await this.emisores.obtener(emisorId);

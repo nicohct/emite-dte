@@ -7,6 +7,7 @@ import {
   cuerpoEdicion,
   documentoReferenciado,
   formDesdeDte,
+  formDuplicado,
   leerNumero,
   lineaVacia,
   transporteVacio,
@@ -249,6 +250,27 @@ describe('edición de borradores', () => {
     expect(f.lineas[0]).toMatchObject({ cantidad: '1,5', precio: '4201,68', descuentoPct: '5' });
     // 1,5 × 4.201,68 = 6.303 − 5 % = 5.988; con el 10 % global, neto 5.389.
     expect(calcular(f).resultado.totales.neto).toBe(5389);
+  });
+
+  it('duplicar copia líneas y dirección con fecha de hoy, sin referencias ni observaciones', () => {
+    const credito = { ...cliente, condicionPago: 'credito', diasCredito: 30 } as Empresa;
+    const f = formDuplicado(borrador, credito, '2026-12-21');
+    expect(f).toMatchObject({
+      fechaEmision: '2026-12-21',
+      formaPago: 2,
+      fechaVencimiento: '2027-01-20',
+      direccionId: 'd2',
+      descuentoGlobalPct: '10',
+      referencias: [],
+      observaciones: '',
+    });
+    expect(f.lineas).toHaveLength(1);
+    expect(f.lineas[0]).toMatchObject({ codigo: 'SRV-1', cantidad: '1,5' });
+    const contado = { ...cliente, condicionPago: 'contado', diasCredito: 0 } as Empresa;
+    expect(formDuplicado(borrador, contado, '2026-12-21')).toMatchObject({
+      formaPago: 1,
+      fechaVencimiento: '',
+    });
   });
 
   it('el cuerpo del PATCH limpia explícitamente lo que el usuario quitó', () => {
