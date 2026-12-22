@@ -68,6 +68,25 @@ const ETIQUETAS: Array<{ name: Etiqueta; description: string }> = [
   { name: 'Webhooks', description: 'Destinos de eventos salientes por emisor (sólo admin).' },
   { name: 'API keys', description: 'Credenciales de integraciones (sólo admin).' },
   { name: 'Usuarios', description: 'Personas que usan la interfaz (sólo admin).' },
+  {
+    name: 'Cobros y pagos',
+    description:
+      'Cuentas de tesorería, cobros de facturas emitidas, pagos de facturas recibidas y saldos por documento.',
+  },
+  {
+    name: 'Bancos y conciliación',
+    description:
+      'Cartolas bancarias (MT940, CSV o Excel) importadas a una cuenta de tesorería y sus movimientos, para cruzarlos con cobros, pagos y gastos.',
+  },
+  {
+    name: 'Contabilidad',
+    description:
+      'Plan de cuentas por empresa, cuenta de cada categoría de gasto y asientos: automáticos desde ventas, compras, cobros, pagos, gastos y traspasos, y manuales del contador (ADR-034).',
+  },
+  {
+    name: 'Auditoría',
+    description: 'Registro de cambios de catálogo y configuración con quién los hizo (sólo admin).',
+  },
   { name: 'Autenticación', description: 'Sesión de la interfaz y credencial actual.' },
   {
     name: 'Puesta en marcha',
@@ -77,6 +96,11 @@ const ETIQUETAS: Array<{ name: Etiqueta; description: string }> = [
     name: 'Inteligencia artificial',
     description:
       'Claves de los proveedores, límites de gasto y consumo de las funciones con IA (sólo admin, ADR-029).',
+  },
+  {
+    name: 'Correo de salida',
+    description:
+      'Servidor SMTP de toda la instalación, configurado por un Administrador; sin él vale SMTP_* del .env.',
   },
   { name: 'Operación', description: 'Estado del servicio.' },
 ];
@@ -90,6 +114,11 @@ const ERRORES_COMUNES: Record<number, string> = {
 
 const ARCHIVOS = {
   pdf: { 'application/pdf': { schema: z.string().openapi({ format: 'binary' }) } },
+  imagen: {
+    'image/jpeg': { schema: z.string().openapi({ format: 'binary' }) },
+    'image/png': { schema: z.string().openapi({ format: 'binary' }) },
+    'image/webp': { schema: z.string().openapi({ format: 'binary' }) },
+  },
   xml: { 'application/xml': { schema: z.string().openapi({ description: 'ISO-8859-1' }) } },
   html: { 'text/html': { schema: z.string() } },
   csv: {
@@ -222,6 +251,8 @@ function operacion(ruta: Ruta, def: DefRuta): RouteConfig {
     },
     responses,
     'x-alcances': ruta.alcances ?? [],
+    /** ADR-033: área y acción que pide la ruta (basta una). */
+    'x-permisos': ruta.permisos ?? [],
   } as RouteConfig;
 }
 

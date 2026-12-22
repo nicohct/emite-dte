@@ -1,9 +1,10 @@
 import { fileURLToPath } from 'node:url';
+import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   resolve: {
     // `shared` se publica como CommonJS para Node; la web usa su fuente TypeScript (sin
     // dependencias de Node) para calcular totales y validar RUT igual que el servidor.

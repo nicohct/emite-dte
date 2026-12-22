@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { archivo, entregar, get, mensajeDeError, post } from '../api';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { archivo, claveIdempotencia, entregar, get, mensajeDeError, post } from '../api';
 import { Aviso, Campo, Cargando, Modal } from '../componentes';
 import { ESTADOS, fecha, fechaHora, nombreTipo, numero, pesos, rut } from '../formato';
 import { useCarga, useSesion } from '../hooks';
@@ -12,7 +12,10 @@ const FORMAS_PAGO: Record<number, string> = { 1: 'Contado', 2: 'Crédito', 3: 'S
 const ABIERTAS = ['borrador', 'enviada', 'aceptada', 'vencida'];
 
 export function Cotizacion() {
-  const emite = useSesion().puede('dte:emitir');
+  const sesion = useSesion();
+  const emite = sesion.tiene('ventas:modificar');
+  // Facturar crea y emite documentos ante el SII: es una acción sensible de Ventas.
+  const factura = sesion.tiene('ventas:sensible');
   const navegar = useNavigate();
   const { id = '' } = useParams();
   const cot = useCarga(() => get<CotizacionTipo>(`/cotizaciones/${id}`), [id]);
@@ -21,6 +24,17 @@ export function Cotizacion() {
   const [ocupado, setOcupado] = useState<string | null>(null);
   const [correo, setCorreo] = useState(false);
   const [facturar, setFacturar] = useState(false);
+  const [aceptarFacturar, setAceptarFacturar] = useState(false);
+  // Desde la lista, «Facturar» llega con ?facturar=1.
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    if (params.get('facturar') !== '1' || !cot.datos) return;
+    if (cot.datos.items.every((i) => i.cantidadFacturada === 0)) setAceptarFacturar(true);
+    else setFacturar(true);
+    const n = new URLSearchParams(params);
+    n.delete('facturar');
+    setParams(n, { replace: true });
+  }, [params, cot.datos]);
 
   const c = cot.datos;
   const accion = async (nombre: string, fn: () => Promise<unknown>) => {
@@ -39,6 +53,7 @@ export function Cotizacion() {
 
   const abierta = ABIERTAS.includes(c.estado);
   const pendiente = c.items.reduce((a, i) => a + (i.cantidad - i.cantidadFacturada), 0);
+  const nadaFacturado = c.items.every((i) => i.cantidadFacturada === 0);
   const r = c.receptorSnapshot;
   const cambiarEstado = (estado: string, pedirNota = false) => {
     let nota: string | undefined;
@@ -84,9 +99,23 @@ export function Cotizacion() {
       <Aviso>{error}</Aviso>
 
       <div className="acciones">
-        {emite && abierta && pendiente > 0 && (
-          <button className="primario" disabled={!!ocupado} onClick={() => setFacturar(true)}>
-            Facturar…
+        {factura && abierta && pendiente > 0 && nadaFacturado && (
+          <button
+            className="primario"
+            disabled={!!ocupado}
+            title="Marca la cotización aceptada y factura todas sus líneas"
+            onClick={() => setAceptarFacturar(true)}
+          >
+            {c.estado === 'aceptada' ? 'Facturar todo…' : 'Aceptar y facturar…'}
+          </button>
+        )}
+        {factura && abierta && pendiente > 0 && (
+          <button
+            className={nadaFacturado ? undefined : 'primario'}
+            disabled={!!ocupado}
+            onClick={() => setFacturar(true)}
+          >
+            {nadaFacturado ? 'Facturar una parte…' : 'Facturar lo pendiente…'}
           </button>
         )}
         {emite && abierta && (
@@ -296,6 +325,21 @@ export function Cotizacion() {
           }}
         />
       )}
+      {aceptarFacturar && (
+        <Modal
+          titulo={c.estado === 'aceptada' ? 'Facturar la cotización' : 'Aceptar y facturar'}
+          alCerrar={() => setAceptarFacturar(false)}
+          ancho={560}
+        >
+          <AceptarFacturar
+            cotizacion={c}
+            alTerminar={(ruta) => {
+              setAceptarFacturar(false);
+              navegar(ruta);
+            }}
+          />
+        </Modal>
+      )}
       {facturar && (
         <Modal
           titulo="Facturar desde la cotización"
@@ -311,6 +355,102 @@ export function Cotizacion() {
           />
         </Modal>
       )}
+    </div>
+  );
+}
+
+/**
+ * En un paso: marca la cotización aceptada, crea la factura con todas sus líneas y la emite. «Revisar
+ * antes» deja la factura como borrador abierto en Emitir. Si la emisión falla, el borrador queda.
+ */
+function AceptarFacturar({
+  cotizacion: c,
+  alTerminar,
+}: {
+  cotizacion: CotizacionTipo;
+  alTerminar: (ruta: string) => void;
+}) {
+  const todoExento = c.items.every((i) => i.exento);
+  const [tipoDte, setTipoDte] = useState<33 | 34>(todoExento ? 34 : 33);
+  const [error, setError] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState<'emitir' | 'revisar' | null>(null);
+  // Un doble clic no emite dos veces; el borrador creado se reutiliza si se reintenta.
+  const claveEmitir = useRef(claveIdempotencia());
+  const borrador = useRef<string | null>(null);
+
+  const ejecutar = async (modo: 'emitir' | 'revisar') => {
+    setOcupado(modo);
+    setError(null);
+    try {
+      if (!borrador.current) {
+        if (c.estado !== 'aceptada') {
+          await post(`/cotizaciones/${c.id}/estado`, { estado: 'aceptada' });
+        }
+        const dte = await post<DteDetalle>(`/cotizaciones/${c.id}/facturar`, { tipoDte });
+        borrador.current = dte.id;
+      }
+      if (modo === 'revisar') {
+        alTerminar(`/emitir?editar=${borrador.current}`);
+        return;
+      }
+      await post(
+        `/dtes/${borrador.current}/emitir`,
+        {},
+        { 'idempotency-key': claveEmitir.current },
+      );
+      alTerminar(`/documentos/${borrador.current}`);
+    } catch (e) {
+      setError(
+        borrador.current
+          ? `${mensajeDeError(e)} La factura quedó como borrador: puede revisarla y emitirla desde «Revisar antes».`
+          : mensajeDeError(e),
+      );
+      setOcupado(null);
+    }
+  };
+
+  return (
+    <div className="pila">
+      <p>
+        Se emitirá una <strong>{tipoDte === 34 ? 'factura exenta' : 'factura electrónica'}</strong>{' '}
+        a <strong>{c.receptorSnapshot.razonSocial}</strong> ({rut(c.receptorSnapshot.rut)}) por{' '}
+        <strong>{pesos(c.montoTotal)}</strong>, con las {c.items.length}{' '}
+        {c.items.length === 1 ? 'línea' : 'líneas'} de la cotización y su referencia
+        {c.ocNumero ? ' y la orden de compra del cliente' : ''}.
+      </p>
+      {c.estado !== 'aceptada' && (
+        <p className="tenue">La cotización queda marcada como aceptada.</p>
+      )}
+      <p className="tenue">
+        Se asigna el folio, se timbra, se firma y se envía al SII. Un documento emitido no se puede
+        modificar: se corrige con una nota de crédito o débito.
+      </p>
+      {!todoExento && c.items.some((i) => i.exento) ? null : (
+        <Campo etiqueta="Documento" ancho="medio">
+          <select
+            value={tipoDte}
+            onChange={(e) => setTipoDte(Number(e.target.value) as 33 | 34)}
+            disabled={!!ocupado || !!borrador.current}
+          >
+            <option value={33}>Factura electrónica</option>
+            <option value={34}>Factura no afecta o exenta</option>
+          </select>
+        </Campo>
+      )}
+      <Aviso>{error}</Aviso>
+      <div className="acciones">
+        <button disabled={!!ocupado} onClick={() => void ejecutar('revisar')}>
+          {ocupado === 'revisar' ? 'Creando borrador…' : 'Revisar antes'}
+        </button>
+        <button
+          className="primario"
+          autoFocus
+          disabled={!!ocupado}
+          onClick={() => void ejecutar('emitir')}
+        >
+          {ocupado === 'emitir' ? 'Emitiendo…' : 'Emitir factura'}
+        </button>
+      </div>
     </div>
   );
 }

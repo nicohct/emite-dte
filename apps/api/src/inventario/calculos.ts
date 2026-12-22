@@ -59,18 +59,22 @@ export const TRASLADOS_QUE_SALEN = [1, 2, 3, 4, 8, 9];
 interface DocumentoEmitido {
   tipoDte: number;
   indTraslado: number | null;
+  /** Nota de crédito por devolución. */
+  devuelveStock?: boolean;
   referencias: Array<{ tipoDocRef: string; folioRef: string; codigoRef: number | null }>;
 }
 
 export type EfectoInventario =
   | { tipo: 'salida' }
   | { tipo: 'devolucion'; documentos: Array<{ tipoDte: number; folio: number }> }
+  | { tipo: 'devolucion_parcial'; documentos: Array<{ tipoDte: number; folio: number }> }
   | { tipo: 'ninguno' };
 
 /**
  * Qué hace un documento recién emitido con el stock. La factura que cita una guía no saca de
  * nuevo (la guía ya lo hizo); la nota de crédito que anula devuelve lo que sacó cada documento
- * citado. Las notas que corrigen montos o textos y las de débito no mueven stock.
+ * citado y la que es por devolución devuelve sus líneas (hasta lo que se sacó). Las demás notas
+ * que corrigen montos o textos y las de débito no mueven stock.
  */
 export function efectoDe(dte: DocumentoEmitido): EfectoInventario {
   if (TIPOS_SALIDA.includes(dte.tipoDte)) {
@@ -83,10 +87,21 @@ export function efectoDe(dte: DocumentoEmitido): EfectoInventario {
       : { tipo: 'ninguno' };
   }
   if (TIPOS_NOTA_CREDITO.includes(dte.tipoDte)) {
-    const documentos = dte.referencias
-      .filter((r) => r.codigoRef === 1 && /^\d+$/.test(r.tipoDocRef) && /^\d+$/.test(r.folioRef))
-      .map((r) => ({ tipoDte: Number(r.tipoDocRef), folio: Number(r.folioRef) }));
-    return documentos.length > 0 ? { tipo: 'devolucion', documentos } : { tipo: 'ninguno' };
+    const citados = (anula: boolean) =>
+      dte.referencias
+        .filter(
+          (r) =>
+            (anula ? r.codigoRef === 1 : r.codigoRef !== 1) &&
+            /^\d+$/.test(r.tipoDocRef) &&
+            /^\d+$/.test(r.folioRef),
+        )
+        .map((r) => ({ tipoDte: Number(r.tipoDocRef), folio: Number(r.folioRef) }));
+    const anulados = citados(true);
+    if (anulados.length > 0) return { tipo: 'devolucion', documentos: anulados };
+    const devueltos = dte.devuelveStock ? citados(false) : [];
+    return devueltos.length > 0
+      ? { tipo: 'devolucion_parcial', documentos: devueltos }
+      : { tipo: 'ninguno' };
   }
   return { tipo: 'ninguno' };
 }

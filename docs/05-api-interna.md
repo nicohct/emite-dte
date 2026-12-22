@@ -28,7 +28,8 @@ Cómo se arma (`apps/api/src/openapi/`):
 ## Autenticación
 
 Ver ADR-014. Toda ruta exige credencial salvo `GET /salud`,
-`POST /auth/iniciar-sesion` y las dos de la puesta en marcha (abajo), también en desarrollo.
+`POST /auth/iniciar-sesion`, las tres de recuperación de contraseña y las dos de la puesta en
+marcha (abajo), también en desarrollo.
 
 - **UI**: `POST /auth/iniciar-sesion { email, clave }` deja la cookie `emite_sesion` (`HttpOnly`,
   `SameSite=Lax`, `Secure` si la petición es HTTPS o `PUBLIC_URL` lo es). La sesión vence tras 12 h
@@ -38,10 +39,28 @@ Ver ADR-014. Toda ruta exige credencial salvo `GET /salud`,
   (`CAMBIAR_CLAVE`). Una escritura con cookie desde otro origen se rechaza (`ORIGEN_INVALIDO`).
   Tras 5 contraseñas erradas seguidas la cuenta se bloquea 15 minutos, y una IP con 20 fallos en
   15 minutos espera (`DEMASIADOS_INTENTOS`, 429).
+- **Olvidé mi contraseña**: `GET /auth/recuperar-clave` dice si está disponible (hay
+  correo de salida y `PUBLIC_URL`). `POST /auth/recuperar-clave { email }` responde siempre lo
+  mismo y trabaja después de responder, así ni el texto ni el tiempo dicen si la cuenta existe; a
+  un usuario activo le llega `PUBLIC_URL/recuperar-clave#token=…`, de un solo uso y válido 30
+  minutos (se guarda sólo su SHA-256; a lo más 3 por usuario y hora, 5 solicitudes por IP cada 15
+  minutos). `POST /auth/restablecer-clave { token, nueva }` cambia la contraseña, desbloquea la
+  cuenta, cierra todas sus sesiones y avisa por correo (`ENLACE_INVALIDO`, `CLAVE_DEBIL`).
 - **Roles**: `admin` (todo, incluidos usuarios, API keys, emisores, certificado, CAF y plantilla),
   `emisor` (`dte:leer`, `dte:emitir`, `cotizaciones:escribir`, `catalogo:leer`,
   `catalogo:escribir`) y `consulta`
-  (`dte:leer`, `catalogo:leer`). Los usuarios ven todos los emisores de la instalación.
+  (`dte:leer`, `catalogo:leer`). Desde ADR-033 cada usuario tiene además un rol de la matriz de
+  permisos por área y acción (tabla `roles`; sin rol asignado, el rol base equivalente a su rol
+  fijo) y, opcionalmente, una lista de empresas: un usuario limitado sólo ve esos emisores
+  (`GET /emisores` los filtra; otro `emisorId` en la ruta responde 404 y en el query o el cuerpo
+  403 `EMISOR_NO_PERMITIDO`, sin completarlo; los listados sin `emisorId` se acotan a sus
+  empresas). Sin lista ve todos. `GET /auth/yo` agrega `permisos { todo, lista }` y `emisores`
+  (null = todos) y `usuario.rolNombre`. `alcances` se sigue calculando desde los permisos para
+  pantallas antiguas (`auth/permisos.ts`, `PERMISO_DE_ALCANCE`). Roles: `GET /roles` (con
+  `base` y cantidad de usuarios), `POST /roles { nombre, descripcion, permisos }`,
+  `PATCH /roles/:id`, `DELETE /roles/:id` (409 `ROL_EN_USO`; los base, 400 `ROL_BASE`).
+  Usuarios: `POST /usuarios` y `PATCH /usuarios/:id` aceptan `rolId` y `emisorIds` (vacío =
+  todas); el listado los devuelve con `rolNombre`.
 - **Integraciones**: `Authorization: Bearer edte_…`, una API key de un emisor con alcances
   `dte:leer`, `dte:emitir`, `cotizaciones:escribir` (cotizar sin emitir: la de un CRM),
   `catalogo:leer`, `catalogo:escribir`. La clave sólo ve su emisor: un
@@ -50,17 +69,25 @@ Ver ADR-014. Toda ruta exige credencial salvo `GET /salud`,
   su SHA-256; se muestra una vez al crearla y revocarla es definitivo.
 - **Operación**: `API_KEY_ADMIN` (opcional) es una clave con todos los permisos para scripts como
   `cargar-emisor`. No la usa la UI.
-- Cada ruta declara su alcance con `@Alcance`; una ruta sin declarar exige `admin`. La prueba
-  `auth/rutas.test.ts` fija la tabla completa de rutas y permisos.
+- Cada ruta declara su área y acción con `@Permiso` (ADR-033, basta uno de los listados) y su
+  alcance antiguo con `@Alcance` (sin declarar, `admin`). Un usuario se mide con los permisos de su
+  rol; una API key, con sus alcances antiguos contra `@Alcance` o con sus permisos de la matriz
+  contra `@Permiso` (una clave nueva puede llevar permisos «área:acción», salvo los de
+  administración). La prueba `auth/rutas.test.ts` fija la tabla completa («alcance | permisos»),
+  exige `@Permiso` en toda ruta no pública y verifica que con los roles base equivalentes cada
+  usuario puede exactamente lo mismo que con su rol fijo. La columna «Alcance» de las tablas de
+  abajo es la antigua; el permiso de cada ruta está en esa prueba.
 
 | Método | Ruta | Alcance |
 |---|---|---|
 | POST | `/auth/iniciar-sesion` | público |
+| GET · POST | `/auth/recuperar-clave` · `/auth/restablecer-clave` | público |
 | GET · POST | `/puesta-en-marcha` · `/puesta-en-marcha/administrador` | público |
 | GET | `/puesta-en-marcha/pasos` | admin |
 | GET · POST | `/auth/yo` · `/auth/cerrar-sesion` · `/auth/cambiar-clave` | sesión |
 | GET · POST · PATCH | `/usuarios`, `/usuarios/{id}`, `POST /usuarios/{id}/restablecer-clave` | admin |
 | GET · POST | `/emisores/{id}/api-keys`; `POST /api-keys/{id}/revocar` | admin |
+| GET · PUT · DELETE · POST | `/correo-salida` · `/correo-salida/prueba` (Administrador que ve todas las empresas) | admin |
 
 | GET · POST | `/emisores/{id}/webhooks`; `PATCH /webhooks/{id}`, `POST /webhooks/{id}/…` | admin |
 | POST | `/emisores/consultar-sii`, `/emisores/{id}/tareas-sii/respaldo` | admin |
@@ -447,6 +474,7 @@ F29 estimado. Sólo producción: en certificación responde `SOLO_PRODUCCION`; e
 |---|---|---|---|
 | GET | `/registro/periodos` | `dte:leer` | `?emisorId=`: meses con secciones cargadas o declaración anotada |
 | GET | `/registro/{periodo}` | `dte:leer` | Secciones del mes (resumen oficial, totales del detalle, conteo de cuadratura), totales propios, `soloPropio`, `f29` y `config` |
+| GET | `/registro/{periodo}/cierre` | `dte:leer` | `?emisorId=`: asistente «Cerrar mes», estado de cada paso (ventas, compras, recibidos, IVA, F29) con lo que falta y dónde resolverlo |
 | GET | `/registro/{periodo}/documentos` | `dte:leer` | `?emisorId=&operacion=&estado=&cuadratura=&tipoDte=&q=&limit=&cursor=`: el detalle con su cuadratura |
 | GET | `/registro/{periodo}/iva` | `dte:leer` | El cálculo del IVA (ver abajo) |
 | GET | `/registro/{periodo}/exportar` | `dte:leer` | `?emisorId=&formato=csv\|xlsx&operacion=`: para el contador; el Excel lleva una hoja por sección y una «IVA» |
@@ -608,8 +636,11 @@ cuenta sin escribir. Empresas, por `rut`: `razon_social`, `giro`, `direccion`, `
 `es_proveedor`, `contacto`, `contacto_email`, `telefono`, `notas`. Un RUT existente actualiza sólo
 las columnas con valor y reemplaza la dirección principal. Productos, por `codigo`: `nombre`,
 `descripcion`, `tipo` (`bien`/`servicio`), `unidad`, `precio_neto` o `precio_bruto` (con IVA, se
-lleva a neto con dos decimales), `exento`, `categoria`, `impuesto_adicional`, `activo`. Montos como
-`$ 12.345`, `4.201,68` o `4201.68`.
+lleva a neto con dos decimales), `exento`, `categoria`, `impuesto_adicional`, `marca`,
+`codigo_barras` (o `ean`), `stock_minimo`, `activo`. Stock inicial (`POST /inventario/importar`), por
+`codigo`: `cantidad` y `costo_unitario` (pesos por unidad); cada producto debe existir y no tener
+movimientos, y si no llevaba inventario pasa a llevarlo. Montos como `$ 12.345`, `4.201,68` o
+`4201.68`.
 
 **Depuración del catálogo (ADR-022).** «Exportar CSV» entrega todos los productos con su origen y
 su uso; se edita en una planilla y se vuelve a importar. `codigo_nuevo` cambia el código (el viejo
@@ -645,6 +676,7 @@ Permisos: leer con `dte:leer`; crear, editar, cambiar estado, duplicar y enviar 
 | POST | `/ordenes-compra/{id}/duplicar` | Copia como borrador nuevo |
 | POST/DELETE | `/ordenes-compra/{id}/recepciones[/{recepcionId}]` | `{ fecha?, lineas?: [{ nroLinea, cantidad }], nota? }` (sin `lineas`, todo lo pendiente) / deshacer una recepción |
 | POST/DELETE | `/ordenes-compra/{id}/recibidos[/{recibidoId}]` | `{ recibidoId }`: vincular una factura del mismo RUT que está en Recibidos / desvincular |
+| POST | `/ordenes-compra/desde-recibido` | `{ recibidoId, simular?, recibir?, fecha?, lineas?: [{ nroLinea, productoId?, omitir? }] }`: orden confirmada desde una factura recibida sin orden previa, vinculada y, con `recibir`, recibida |
 | POST | `/ordenes-compra/{id}/enviar-correo` | `{ para? }`: PDF al contacto o a los correos del proveedor (cola del worker) |
 | GET | `/ordenes-compra/{id}/pdf`, `/ordenes-compra/{id}/html` | Con la plantilla asignada al 801 o la predeterminada |
 
@@ -684,6 +716,8 @@ recepciones (409 `IMPORTACION_CERRADA`).
 | GET | `/inventario/productos/{id}` | Saldo, kardex paginado (lo más reciente primero) y últimos precios de compra |
 | GET | `/inventario/precios-compra` | `emisorId`, `productoId`, `proveedorId?`: último precio de cada proveedor en sus OC (no borrador ni anuladas) |
 | POST | `/inventario/movimientos` | `{ productoId, tipo: stock_inicial\|ajuste, fecha?, cantidad \| stockContado, costoUnitario?, nota? }` |
+| POST | `/inventario/importar` | `{ csvBase64, fecha?, simular? }`: stock inicial de muchos productos desde un CSV |
+| GET | `/inventario/por-reponer` | Productos con stock igual o bajo su mínimo, con la cantidad sugerida y el último precio |
 
 Leer con `catalogo:leer`; registrar con `catalogo:escribir`. `controlaStock` se activa en
 `PATCH /productos/{id}` (400 `SERVICIO_SIN_INVENTARIO` en un servicio). Las entradas vienen de las
@@ -691,6 +725,220 @@ recepciones de OC; las salidas, de la emisión: facturas y boletas (33, 34, 39, 
 con indicador de traslado 1, 2, 3, 4, 8 o 9; la factura que cita una guía no saca otra vez y la nota
 de crédito con código 1 (anula) devuelve lo que sacó cada documento citado. Un producto con
 inventario no se fusiona en otro (409 `PRODUCTO_CON_INVENTARIO`).
+
+### Cobros y pagos
+
+Cuentas de tesorería (caja y bancos) y pagos repartidos entre documentos. Saldo de un documento =
+total − notas de crédito que lo citan − lo asignado en pagos vigentes. Vence en su
+`fechaVencimiento` o, sin ella, en la emisión más los días de crédito de la contraparte si compra a
+crédito. Lo emitido o recibido antes de `emisores.pagos_desde` se da por pagado (historial cobrado
+fuera). Un pago no se borra: se anula con su motivo. Registrar, marcar y anular exigen
+`finanzas:sensible` (Administrador y Contador).
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET/POST | `/tesoreria/cuentas` | Cuentas con su saldo (inicial + cobrado − pagado desde la fecha del inicial) / crear `{ nombre, tipo, banco?, numero?, saldoInicial, saldoInicialFecha }` |
+| PATCH | `/tesoreria/cuentas/{id}` | Editar; `activa: false` en vez de borrar |
+| GET | `/pagos/documentos` | `?sentido=cobro\|pago&estado=abiertos\|pendiente\|parcial\|vencida\|pagada\|todos&q=&empresaId=&desde=&hasta=`: documentos con saldo y estado, por vencimiento |
+| GET/PUT | `/pagos/config` | `{ pagosDesde }` |
+| GET/POST | `/pagos` | Cobros y pagos registrados / registrar `{ sentido, fecha, monto, medio, referencia?, cuentaId?, empresaId?, asignaciones: [{ dteId \| recibidoId, monto }] }` |
+| POST | `/pagos/marcar-pagadas` | `{ sentido, fecha, medio, cuentaId?, documentos: [ids] }`: un pago por documento por su saldo |
+| POST | `/pagos/{id}/anular` | `{ motivo }` |
+| PATCH | `/recibidos/{id}/vencimiento` | `{ fechaVencimiento?, categoriaGasto? }` |
+| GET | `/pagos/antiguedad` | `?sentido=cobro\|pago`: lo abierto por contraparte en tramos por vencer, 0-30, 31-60, 61-90 y más de 90 días vencido |
+| GET | `/pagos/estado-cuenta` | `?empresaId=&sentido=`: documentos con saldo, últimos 10 pagos, tramos y correos a los que se enviaría |
+| POST | `/pagos/estado-cuenta/enviar` | `{ empresaId, para? }`: encola el estado de cuenta por correo (202). Sin `para`, a los correos DTE activos o, sin ellos, a los contactos |
+| POST | `/pagos/recordatorios` | `{ empresaIds?, simular }`: un recordatorio por cliente con algo vencido, con `emisores.plantilla_recordatorio` (`{cliente}`, `{documentos}`, `{total}`, `{vencido}`, `{empresa}`). `simular` (por omisión `true`) sólo los arma |
+
+Cada estado de cuenta o recordatorio encolado queda en el registro de cambios de la empresa (a
+quién y qué asunto). El texto se fija al encolarlo: sale lo mismo que se vio en la vista previa.
+
+### Contabilidad (ADR-034)
+
+Plan de cuentas por empresa a partir del plan base (`POST /contabilidad/cuentas/plan-base`), con
+cuentas de sistema que usan las reglas (caja, bancos, clientes, proveedores, IVA débito y crédito,
+ventas, compras, anticipos, retenciones, otros gastos). Reglas de asiento:
+
+| Origen | Debe | Haber |
+|---|---|---|
+| Venta (33, 34, 39, 41, 56) | Clientes (total) | Ventas (neto), ventas exentas, IVA débito; lo que sobra, otros impuestos por pagar |
+| Nota de crédito emitida (61) | Lo inverso de la venta | |
+| Compra (33, 34, 46, 56) | Cuenta de su categoría o compras (neto), compras exentas, IVA crédito | Proveedores (total); una retención, a retenciones por pagar |
+| Cobro | Banco o caja (según la cuenta de tesorería) | Clientes (asignado) y anticipos de clientes (resto) |
+| Pago | Proveedores (asignado) y anticipos a proveedores (resto) | Banco o caja |
+| Gasto sin DTE | Cuenta de su categoría u otros gastos | Banco o caja (sin cuenta, banco) |
+| Traspaso | Cuenta de destino | Cuenta de origen (si son la misma cuenta contable, no hay asiento) |
+
+Contabilizar un periodo es idempotente: cada asiento automático guarda la huella de lo calculado y
+se rehace si cambia, o se anula si su origen ya no cuenta. Todas las rutas piden permisos del área
+contabilidad (alcance antiguo `admin`).
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/contabilidad/clasificador` | Clasificador SII de las DJ 1847 y 1926 y códigos de concepto (ADR-035) |
+| GET | `/contabilidad/cuentas` | Plan ordenado por código, con nivel, líneas, código SII efectivo (propio o heredado) y `sinCodigoSii` |
+| GET | `/contabilidad/cuentas/version` | Versión del plan global aplicada y vigente, qué traen las pendientes, cuántas cuentas se agregarían o corregirían y los conflictos con cuentas propias |
+| POST | `/contabilidad/cuentas/plan-base` | Crea el plan base o lo lleva a la versión vigente: agrega cuentas, corrige códigos SII y nombres oficiales, asigna las categorías sugeridas; no cambia nombres visibles, subcuentas ni asientos |
+| POST/PATCH | `/contabilidad/cuentas`, `/contabilidad/cuentas/{id}` | Agregar `{ codigo, nombre, tipo, imputable, codigoSii?, conceptoSii? }` bajo una madre de la misma clase, o `{ madre, nombre }` (modo simple: código siguiente y clase de la madre); editar nombre visible, imputable, activa y, en cuentas propias, los códigos SII (las de sistema no se desactivan; las del plan base no cambian su código SII) |
+| GET/PUT | `/contabilidad/categorias` | Cuenta de cada categoría de gasto `{ categoria, cuentaId \| null }` |
+| GET/PUT | `/contabilidad/proveedores` | Cuenta de las compras sin categoría de cada proveedor `{ rut, cuentaId \| null }` (sin regla, compras) |
+| GET/PUT | `/contabilidad/config` | Régimen tributario `{ regimen: semi_integrado \| pro_pyme \| pro_pyme_transparente \| null }`, versión del plan y si le toca la DJ 1847 |
+| POST | `/contabilidad/contabilizar` | `{ desde, hasta }` (hasta un año): creados, rehechos, anulados, sin cambios y errores |
+| GET | `/contabilidad/asientos` | `?desde=&hasta=&origen=&cuentaId=&anulados=` |
+| POST | `/contabilidad/asientos` | Asiento manual cuadrado (`contabilidad:sensible`) |
+| POST | `/contabilidad/asientos/{id}/anular` | Sólo manuales `{ motivo }` |
+
+Libros e informes, con `contabilidad:ver`, sobre los asientos vigentes de
+`?emisorId=&desde=&hasta=` (hasta un año). El saldo de cada cuenta se da en su sentido natural
+(activo y gasto, debe menos haber; los demás, al revés).
+
+| Método | Ruta | Qué hace |
+| --- | --- | --- |
+| GET | `/contabilidad/libro-diario` | Asientos del periodo en orden (hasta 5.000) con sus totales |
+| GET | `/contabilidad/libro-mayor` | Por cuenta: saldo anterior, movimientos con saldo acumulado y saldo final (`&cuentaId=` para una sola) |
+| GET | `/contabilidad/balance` | Balance de 8 columnas: sumas, saldos, inventario y resultados, con la utilidad o pérdida que cuadra cada pareja y `cuadra` |
+| GET | `/contabilidad/estado-resultados` | Ingresos y costos y gastos agrupados por título de dos niveles, con el resultado |
+| GET | `/contabilidad/informes/exportar` | `&informe=diario\|mayor\|balance\|resultados`, en Excel |
+| GET | `/contabilidad/dj1847` | `?emisorId=&anio=`: balance de 8 columnas del año con el código del clasificador SII y el concepto de cada cuenta, totales por código SII y lo que falta para declarar (ADR-035). La empresa presenta la DJ en el SII |
+| GET | `/contabilidad/dj1847/exportar` | El mismo reporte en Excel: balance por cuenta, totales por código SII y cuentas por completar |
+
+Para el balance del ejercicio use `desde` el 1 de enero. El balance suma lo contabilizado en el
+rango; los saldos que vienen de antes entran por los asientos de apertura.
+
+Cierres y apertura. Cerrar un periodo hasta una fecha impide contabilizar, agregar o
+anular asientos con fecha hasta ese día (`PERIODO_CERRADO`); contabilizar un rango que lo toca parte
+el día siguiente al cierre y lo informa en `desde`. Antes de cerrar se contabiliza lo pendiente y,
+si algo no se pudo asentar, no se cierra. El cierre anual crea un asiento al 31 de diciembre que
+deja en cero ingresos y gastos contra «Resultado del ejercicio» (3.1.03, que se agrega al plan si
+falta) y una apertura al 1 de enero con los saldos de activo, pasivo y patrimonio. Los saldos de
+apertura de una empresa que empieza a llevar la contabilidad aquí son un asiento manual con
+`apertura: true`. En los informes, el cierre anual no cuenta en el balance ni en el estado de
+resultados (dejaría los resultados en cero), y la apertura de un año sólo cuenta si el rango parte
+ese día: si el rango incluye el año anterior, sus movimientos ya traen esos saldos. El libro mayor
+calcula el saldo anterior con toda la historia, incluido el cierre, y no repite la apertura anual.
+
+| Método | Ruta | Qué hace |
+| --- | --- | --- |
+| GET | `/contabilidad/cierres` | Cerrado hasta, cierres hechos y años con asiento de cierre (`contabilidad:ver`) |
+| POST | `/contabilidad/cierres` | `{ hasta }`: contabiliza lo pendiente y cierra (`contabilidad:sensible`) |
+| POST | `/contabilidad/cierres/reabrir` | Reabre el último cierre; si era anual, anula su cierre y la apertura siguiente |
+| POST | `/contabilidad/cierres/anual` | `{ anio }`: asiento de cierre, apertura del año siguiente y cierre al 31 de diciembre |
+
+### Bancos: cartolas
+
+Los bancos no documentan sus formatos de cartola, así que hay tres lectores: MT940; una tabla en
+CSV o Excel (.xlsx) cuyas columnas se reconocen por su nombre (fecha; descripción, glosa o
+detalle; cargos y abonos, o monto; documento; saldo, con sus variantes), con los encabezados en
+cualquiera de las primeras 40 filas; y la plantilla genérica `fecha;glosa;cargo;abono;documento;saldo`,
+que es un caso de la tabla. Los .xls antiguos se rechazan con un mensaje para guardarlos como .xlsx.
+Un movimiento lleva una huella (fecha, monto, glosa, documento y su orden entre los idénticos del
+día): si ya llegó en otra cartola de la misma cuenta, no se repite. El mismo archivo dos veces en
+la misma cuenta da 409. Con columna de saldo o en MT940 se revisa que los saldos cuadren.
+
+Santander tiene lector propio, porque su CSV trae los montos en centavos y la tabla
+genérica los leería cien veces más grandes. Se reconoce por el contenido, no por el nombre, en
+sus dos exportaciones: el CSV `;` de la cartola de cierre y el TXT de ancho fijo (fechas `dd/mm`,
+el año sale del periodo). Se valida con los saldos (inicial más movimientos igual al final, y cada
+saldo diario al cierre de su día), no con los totales de cargos y abonos de la cabecera, que el
+banco no siempre calcula como la suma de los movimientos. El CA4 de ancho fijo se rechaza con un
+mensaje para descargar el CSV o el TXT. El CSV y el TXT de una misma cartola dan las mismas
+huellas, así que subir los dos no duplica movimientos.
+
+Para un banco sin lector propio cuyas columnas no se reconocen por nombre, la importación responde
+`CARTOLA_SIN_COLUMNAS` y la pantalla ofrece elegirlas a mano: `POST
+/bancos/cartolas/vista-previa` devuelve las primeras 25 filas y una propuesta, y `POST
+/bancos/cartolas` acepta `mapeo` (fila de títulos, columna de cada dato, orden de día y mes, montos
+en centavos y signo invertido en una sola columna de monto). Al importar de verdad, las columnas
+quedan guardadas en la cuenta (`columnasCartola: true` en tesorería) y las próximas cartolas se
+leen con ellas sin preguntar; `DELETE /bancos/cuentas/{id}/columnas` las olvida. El orden de
+lectura es: lector propio (MT940, Santander), columnas guardadas de la cuenta, columnas reconocidas
+por nombre. El reconocimiento por nombre no sabe si los montos vienen en centavos: para un banco
+así hay que elegir las columnas y marcarlo.
+
+Banco de Chile no necesita lector propio: su «CartolaEmitida.xls» es texto separado por
+`;` aunque la extensión diga Excel, con una línea de titular antes de los encabezados, montos con
+ceros a la izquierda y signo, y el saldo en cada fila. Sus columnas («Cheque o Cargo», «Deposito o
+Abono», «Detalle Movimiento», «Docto. Nro.») se reconocen por nombre, y un número de documento en
+puros ceros queda vacío. El PDF de cartola de ese banco no se lee: hay que descargar el Excel.
+
+Excel con clave: un .xlsx protegido (cifrado «agile» de Excel 2010 en adelante) se
+descifra en memoria. Se prueban, en orden, la `clave` que viene en la petición, la guardada de la
+cuenta y las que suelen salir del RUT de la empresa (últimos cuatro dígitos antes del verificador,
+primeros cuatro, RUT sin verificador y con él). Si ninguna sirve responde `CARTOLA_CON_CLAVE` y la
+pantalla pide la clave. La que abre el archivo se guarda cifrada con `MASTER_KEY` en la cuenta
+(salvo `recordarClave: false`), nunca vuelve en una respuesta ni en la auditoría (la cuenta sólo
+informa `claveCartola: true`) y se olvida con `DELETE /bancos/cuentas/{id}/clave-cartola`. La
+protección antigua de Excel 2007 no se abre y se pide quitar la clave. Los PDF con clave van con el
+lector de PDF, que no existe todavía.
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| POST | `/bancos/cartolas` | `{ cuentaId, nombre, archivoBase64, simular }` (hasta 5 MB): resumen con nuevos, duplicados, abonos, cargos, saldos y muestra (`finanzas:crear`) |
+| GET | `/bancos/cartolas` | `?cuentaId=`: las 200 más recientes con sus pendientes |
+| DELETE | `/bancos/cartolas/{id}` | Con sus movimientos, si ninguno está conciliado (`finanzas:modificar`) |
+| GET | `/bancos/movimientos` | `?cuentaId=&cartolaId=&estado=pendiente\|conciliado\|ignorado&desde=&hasta=&q=`, con totales por estado |
+
+### Bancos: conciliación
+
+Para cada movimiento pendiente, hasta 5 sugerencias con puntaje (0 a 100) y motivos: una regla
+aprendida (90), un cobro o pago ya registrado por el mismo monto y sin movimiento (hasta 85, menos
+2 por día de diferencia), un documento abierto (mismo monto 50; abono parcial 15; a 3 días del
+vencimiento 15; RUT en la glosa 25 o nombre 15; folio 15; emitido después del movimiento −30) o
+varias facturas de una contraparte que suman el monto (45 más RUT o nombre). Conciliar crea el
+cobro o pago en la cuenta del movimiento; deshacer lo anula. Anular un pago
+conciliado devuelve su movimiento a pendiente; un gasto conciliado no se borra (409
+`GASTO_CONCILIADO`). Los traspasos entre cuentas propias suman en una y restan en la otra.
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/bancos/sugerencias` | `?cuentaId=`: pendientes (hasta 200) con sus sugerencias |
+| POST | `/bancos/movimientos/{id}/conciliar` | `{ tipo: "documentos", asignaciones }` o `{ tipo: "pago", pagoId }` (`finanzas:sensible`) |
+| POST | `/bancos/movimientos/{id}/clasificar` | `{ tipo: "gasto", descripcion?, categoria? }` (sólo cargos), `{ tipo: "traspaso", cuentaId }` o `{ tipo: "ignorar", nota? }`; `recordar` guarda la regla |
+| POST | `/bancos/movimientos/{id}/deshacer` | Vuelve a pendiente; anula o borra lo que creó la conciliación (`finanzas:sensible`) |
+| POST | `/bancos/reglas/aplicar` | `{ cuentaId? }`: clasifica los pendientes que calzan con una regla |
+| GET/DELETE | `/bancos/reglas`, `/bancos/reglas/{id}` | Reglas aprendidas |
+| GET | `/bancos/cuadratura` | `?cuentaId=`: saldo en la aplicación, último saldo del banco, pendientes y diferencia |
+
+### Bancos: conector opcional con Fintoc
+
+Apagado por omisión: existe sólo si la instalación define `FINTOC_SECRET_KEY` con la clave de su
+propia cuenta en Fintoc (cada pyme contrata su plan; la aplicación no crea cuentas). Cada cuenta de
+tesorería se conecta con su id en Fintoc y su link token, que se guarda cifrado con `MASTER_KEY`
+y nunca se devuelve. Sincronizar trae los movimientos como una cartola más (formato `fintoc`). Se
+usa sólo `GET /v1/accounts/{id}/movements`; no se probó contra la API real.
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/bancos/fuentes` | `{ fintoc: { habilitado } }` |
+| PUT/DELETE | `/bancos/cuentas/{id}/fintoc` | Conectar `{ accountId, linkToken }` o desconectar (`finanzas:sensible`) |
+| POST | `/bancos/cuentas/{id}/fintoc/sincronizar` | `{ desde?, hasta?, simular }` (`finanzas:crear`) |
+
+### Flujo de caja
+
+Sale de lo registrado (pagos, gastos sin DTE, documentos abiertos y el cálculo del IVA del
+Registro); cuadrarlo con el banco viene con la conciliación. Todas piden `finanzas:ver`.
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/flujo/real` | `?meses=12`: por mes, cobrado, pagado a proveedores, gastos sin DTE y neto (sin pagos anulados) |
+| GET | `/flujo/proyeccion` | `?semanas=12` (4 a 26): semanas de lunes a domingo desde la actual. Saldo inicial = cuentas activas; entra lo que vence por cobrar; sale lo que vence por pagar, el F29 del mes anterior si aún no vence y el del mes en curso (con lo registrado hasta hoy) y los gastos recurrentes (el último de cada uno, repetido cada mes). Lo vencido cae en la primera semana; lo posterior a la última se informa en `fuera` |
+| GET | `/flujo/resumen` | «Esto tienes»: por cobrar, por pagar, saldo en cuentas, IVA y resultado aproximado del mes y del año (ventas netas − compras netas − gastos sin DTE, sin costo de ventas) |
+| GET | `/flujo/exportar-contador` | `?periodo=AAAA-MM`: Excel con cobros, pagos y gastos del mes y lo abierto por cobrar y por pagar a hoy |
+
+### Gastos sin DTE
+
+Lo que se paga sin factura electrónica (arriendo, sueldos, honorarios, comisiones, cuentas del
+extranjero). Un gasto con `cuentaId` descuenta del saldo de esa cuenta desde la fecha del saldo
+inicial (`gastado` en `/tesoreria/cuentas`). `recurrente` marca los que se repiten cada mes para la
+proyección de caja.
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/gastos` | `?q=&categoria=&cuentaId=&recurrente=si\|no&desde=&hasta=`; trae `totales { gastos, monto }` de todo lo filtrado |
+| GET | `/gastos/categorias` | Las usadas con su total, más las sugeridas sin uso |
+| GET | `/gastos/exportar` | CSV con los mismos filtros y las columnas de la importación |
+| POST | `/gastos/importar` | `{ csvBase64, simular }`: columnas `fecha` (DD-MM-AAAA o AAAA-MM-DD), `descripcion`, `monto` (pesos); opcionales `categoria`, `proveedor`, `documento`, `cuenta` (nombre de una cuenta activa), `recurrente`, `notas`. Cada fila crea un gasto |
+| POST/PATCH/DELETE | `/gastos`, `/gastos/{id}` | Crear, editar (un texto vacío borra el campo; `cuentaId: null` quita la cuenta) y borrar |
 
 ### Documentos
 | Método | Ruta | Descripción |

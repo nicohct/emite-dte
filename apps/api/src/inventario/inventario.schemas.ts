@@ -56,3 +56,15 @@ export const esquemaPreciosCompra = z.object({
 });
 
 export type ConsultaPreciosCompra = z.infer<typeof esquemaPreciosCompra>;
+
+/** Stock inicial desde un CSV: `codigo`, `cantidad` y `costo_unitario` por fila. */
+export const esquemaImportacionStock = z.object({
+  emisorId: z.string().uuid(),
+  csvBase64: z.string().min(1).max(14_000_000),
+  /** Fecha de los movimientos; sin ella, hoy. */
+  fecha: fecha.optional(),
+  /** true: valida y cuenta sin escribir. */
+  simular: z.boolean().default(false),
+});
+
+export type DatosImportacionStock = z.infer<typeof esquemaImportacionStock>;

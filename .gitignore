@@ -30,3 +30,7 @@ packages/database/generated/
 # Sistema
 .DS_Store
 Thumbs.db
+
+# Prueba de humo (Playwright)
+apps/web/e2e/resultados/
+apps/web/e2e/informe/

@@ -23,6 +23,7 @@ import {
   type TrabajoEnviarCorreo,
   type TrabajoEnviarCotizacion,
   type TrabajoEnviarOrdenCompra,
+  type TrabajoEnviarMensaje,
 } from './cola';
 
 @Injectable()
@@ -93,6 +94,10 @@ export class ColaService implements OnModuleInit, OnModuleDestroy {
 
   async encolarCorreoCotizacion(trabajo: TrabajoEnviarCotizacion): Promise<void> {
     await this.requerir().send(COLAS.ENVIAR_COTIZACION, trabajo, OPCIONES_CORREO);
+  }
+
+  async encolarMensaje(trabajo: TrabajoEnviarMensaje): Promise<void> {
+    await this.requerir().send(COLAS.ENVIAR_MENSAJE, trabajo, OPCIONES_CORREO);
   }
 
   async encolarCorreoOrdenCompra(trabajo: TrabajoEnviarOrdenCompra): Promise<void> {

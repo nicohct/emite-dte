@@ -26,6 +26,68 @@ jobs:
       - run: pnpm test
       - run: pnpm format:check
 
+  # Prueba de humo de la web: API real sobre una base sembrada con datos sintéticos; recorre
+  # todas las rutas con Playwright y sube una captura de cada una. Sin SII, correo ni Gotenberg.
+  humo:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: emite
+          POSTGRES_PASSWORD: emite
+          POSTGRES_DB: emite_humo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U emite -d emite_humo"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      AMBIENTE: dev
+      TZ: America/Santiago
+      PORT: 3000
+      PUBLIC_URL: http://localhost:4173
+      DATABASE_URL: postgresql://emite:emite@localhost:5432/emite_humo
+      FILES_DIR: /tmp/emite-archivos
+      GOTENBERG_URL: http://localhost:3005
+      HUMO_SALIDA: ${{ github.workspace }}/apps/web/e2e/resultados/ids.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm db:deploy
+      # Claves de un solo uso para esta corrida: nada se guarda.
+      - name: Claves efímeras
+        run: |
+          echo "MASTER_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+          echo "API_KEY_ADMIN=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - name: Levantar la API
+        run: |
+          node apps/api/dist/main.js > /tmp/api.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:3000/api/v1/salud && exit 0; sleep 1; done
+          cat /tmp/api.log; exit 1
+      - run: mkdir -p apps/web/e2e/resultados && pnpm --filter @emite-dte/api sembrar-humo
+      - run: pnpm --filter @emite-dte/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @emite-dte/web humo
+        env:
+          CI: 'true'
+      - name: Registro de la API
+        if: failure()
+        run: tail -n 200 /tmp/api.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prueba-de-humo
+          path: |
+            apps/web/e2e/resultados/
+            apps/web/e2e/informe/
+          retention-days: 14
+
   secretos:
     runs-on: ubuntu-latest
     # en un pull_request, gitleaks lista los commits del PR por la API

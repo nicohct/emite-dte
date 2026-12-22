@@ -1,10 +1,14 @@
 import { Body, Controller, Get, Param, Post, Query, Res, StreamableFile } from '@nestjs/common';
 import type { Response } from 'express';
-import { Alcance } from '../auth/decoradores';
+import { Alcance, Permiso } from '../auth/decoradores';
 import { esquemaPaginacion } from '../comun/paginacion';
 import { validar } from '../comun/validacion';
+import { z } from 'zod';
+
+const esquemaConsultaEmisorInventario = z.object({ emisorId: z.string().uuid() });
 import {
   esquemaFiltroInventario,
+  esquemaImportacionStock,
   esquemaMovimiento,
   esquemaPreciosCompra,
 } from './inventario.schemas';
@@ -16,6 +20,7 @@ export class InventarioController {
 
   /** Productos que llevan inventario. `?emisorId=&q=&estado=&activo=&orden=&direccion=` */
   @Get()
+  @Permiso('inventario:ver')
   @Alcance('catalogo:leer')
   listar(@Query() query: Record<string, string>) {
     return this.inventario.listar(validar(esquemaFiltroInventario, query));
@@ -23,6 +28,7 @@ export class InventarioController {
 
   /** CSV de lo filtrado, con los mismos parámetros que el listado. */
   @Get('exportar')
+  @Permiso('inventario:ver')
   @Alcance('catalogo:leer')
   async exportar(
     @Query() query: Record<string, string>,
@@ -37,7 +43,16 @@ export class InventarioController {
   }
 
   /** Último precio de compra por proveedor. `?emisorId=&productoId=&proveedorId=` */
+  /** Productos con stock igual o bajo su mínimo, con la compra sugerida. `?emisorId=` */
+  @Get('por-reponer')
+  @Permiso('inventario:ver')
+  @Alcance('catalogo:leer')
+  porReponer(@Query() query: Record<string, string>) {
+    return this.inventario.porReponer(validar(esquemaConsultaEmisorInventario, query).emisorId);
+  }
+
   @Get('precios-compra')
+  @Permiso('inventario:ver')
   @Alcance('catalogo:leer')
   preciosCompra(@Query() query: Record<string, string>) {
     return this.inventario.preciosCompra(validar(esquemaPreciosCompra, query));
@@ -45,6 +60,7 @@ export class InventarioController {
 
   /** Saldo, kardex paginado y últimos precios de compra. `?limit=&cursor=` */
   @Get('productos/:id')
+  @Permiso('inventario:ver')
   @Alcance('catalogo:leer')
   producto(@Param('id') id: string, @Query() query: Record<string, string>) {
     return this.inventario.producto(id, validar(esquemaPaginacion, query));
@@ -52,8 +68,17 @@ export class InventarioController {
 
   /** Stock inicial o ajuste. */
   @Post('movimientos')
+  @Permiso('inventario:sensible')
   @Alcance('catalogo:escribir')
   registrar(@Body() cuerpo: unknown) {
     return this.inventario.registrar(validar(esquemaMovimiento, cuerpo));
+  }
+
+  /** Stock inicial de muchos productos desde un CSV. `{ emisorId, csvBase64, fecha?, simular? }` */
+  @Post('importar')
+  @Permiso('inventario:sensible')
+  @Alcance('catalogo:escribir')
+  importar(@Body() cuerpo: unknown) {
+    return this.inventario.importarStockInicial(validar(esquemaImportacionStock, cuerpo));
   }
 }

@@ -140,6 +140,32 @@ export type DatosRecepcion = z.infer<typeof esquemaRecepcion>;
 
 export const esquemaVincularRecibido = z.object({ recibidoId: z.string().uuid() });
 
+/**
+ * Orden de compra a partir de una factura recibida que llegó sin orden previa: una línea por cada
+ * línea del documento, vinculada con él y, si se pide, recibida de inmediato (entra al stock).
+ */
+export const esquemaDesdeRecibido = z.object({
+  recibidoId: z.string().uuid(),
+  /** true: devuelve la propuesta (proveedor y líneas con el producto sugerido) sin escribir. */
+  simular: z.boolean().default(false),
+  /** Registra también la recepción de todo, con la fecha de la factura o `fecha`. */
+  recibir: z.boolean().default(false),
+  fecha: fecha.optional(),
+  /** Por línea del documento: otro producto del catálogo, ninguno (`null`) u omitirla. */
+  lineas: z
+    .array(
+      z.object({
+        nroLinea: z.number().int().positive(),
+        productoId: z.string().uuid().nullable().optional(),
+        omitir: z.boolean().optional(),
+      }),
+    )
+    .max(200)
+    .optional(),
+});
+
+export type DatosDesdeRecibido = z.infer<typeof esquemaDesdeRecibido>;
+
 export const esquemaCorreoOrdenCompra = z.object({
   para: z.array(z.string().trim().email().max(80)).min(1).max(10).optional(),
 });

@@ -74,6 +74,7 @@ const clave = (id: string): Principal => ({
   id,
   emisorId: EMISOR,
   alcances: ['dte:emitir'],
+  permisos: [],
   nombre: 'Tienda de prueba',
 });
 

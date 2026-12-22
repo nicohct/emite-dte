@@ -18,7 +18,14 @@ import { z } from 'zod';
 import { exigirEmisor } from '../auth/contexto';
 import { PrismaService } from '../comun/comun.module';
 import { auditar } from '../comun/auditoria';
-import { booleanoCsv, columna, decodificarCsv, leerCsv, normalizarEncabezado } from '../comun/csv';
+import {
+  booleanoCsv,
+  columna,
+  decodificarCsv,
+  escribirCsv,
+  leerCsv,
+  normalizarEncabezado,
+} from '../comun/csv';
 import { argsPagina, pagina, type Pagina, type Paginacion } from '../comun/paginacion';
 import {
   esquemaEmpresa,
@@ -97,10 +104,94 @@ export class EmpresasService {
     filtro: z.infer<typeof esquemaFiltroEmpresas>,
     paginacion: Paginacion,
   ): Promise<Pagina<EmpresaCompleta>> {
+    const where = this.condicion(filtro);
+    if (filtro.orden === 'frecuentes')
+      return this.listarFrecuentes(filtro.emisorId, where, paginacion);
+    const direccion: Prisma.SortOrder = filtro.direccion;
+    const columnas: Record<
+      Exclude<typeof filtro.orden, 'frecuentes'>,
+      Prisma.EmpresaOrderByWithRelationInput
+    > = {
+      razon_social: { razonSocial: direccion },
+      rut: { rut: direccion },
+      reciente: { updatedAt: direccion === 'asc' ? 'desc' : 'asc' },
+    };
+    const filas = await this.prisma.cliente.empresa.findMany({
+      where,
+      include: INCLUIR,
+      orderBy: [columnas[filtro.orden], { id: 'asc' }],
+      ...argsPagina(paginacion),
+    });
+    return pagina(filas.map(completa), paginacion);
+  }
+
+  /**
+   * Empresas del filtro en CSV (`;`, UTF-8 con BOM) con las mismas columnas que acepta la
+   * importación, así sirve para depurar en una planilla y volver a subir. Dirección y contacto: los
+   * principales; correos DTE activos separados por coma.
+   */
+  async exportarCsv(filtro: z.infer<typeof esquemaFiltroEmpresas>): Promise<Buffer> {
+    exigirEmisor(filtro.emisorId);
+    const filas = await this.prisma.cliente.empresa.findMany({
+      where: this.condicion(filtro),
+      include: INCLUIR,
+      orderBy: [{ razonSocial: 'asc' }, { id: 'asc' }],
+      take: 20_000,
+    });
+    const cabecera = [
+      'rut',
+      'id_extranjero',
+      'razon_social',
+      'giro',
+      'direccion',
+      'comuna',
+      'ciudad',
+      'email_dte',
+      'tipo_cliente',
+      'codigo_pais',
+      'condicion_pago',
+      'dias_credito',
+      'es_cliente',
+      'es_proveedor',
+      'contacto',
+      'contacto_email',
+      'contacto_telefono',
+      'activo',
+    ];
+    return escribirCsv(
+      cabecera,
+      filas.map((e) => {
+        const dir = e.direcciones[0];
+        const contacto = e.contactos[0];
+        return [
+          e.rut ?? '',
+          e.idExtranjero ?? '',
+          e.razonSocial,
+          e.giro ?? '',
+          dir?.direccion ?? '',
+          dir?.comuna ?? '',
+          dir?.ciudad ?? '',
+          correosActivos(e).join(','),
+          e.tipoCliente,
+          e.codigoPais,
+          e.condicionPago,
+          String(e.diasCredito),
+          e.esCliente ? 'si' : 'no',
+          e.esProveedor ? 'si' : 'no',
+          contacto?.nombre ?? '',
+          contacto?.email ?? '',
+          contacto?.telefono ?? '',
+          e.activo ? 'si' : 'no',
+        ];
+      }),
+    );
+  }
+
+  private condicion(filtro: z.infer<typeof esquemaFiltroEmpresas>): Prisma.EmpresaWhereInput {
     // "76.000.000-K" o "7600": se busca por el cuerpo del RUT (sin dígito verificador si viene).
     const limpio = filtro.q?.replace(/[^0-9kK]/g, '') ?? '';
     const rutBuscado = /[-kK]/.test(filtro.q ?? '') ? limpio.slice(0, -1) : limpio;
-    const where: Prisma.EmpresaWhereInput = {
+    return {
       emisorId: filtro.emisorId,
       ...(filtro.rut ? { rut: formatearRut(filtro.rut) } : {}),
       ...(filtro.es_cliente ? { esCliente: filtro.es_cliente === 'true' } : {}),
@@ -115,19 +206,50 @@ export class EmpresasService {
           }
         : {}),
     };
-    const direccion: Prisma.SortOrder = filtro.direccion;
-    const columnas: Record<typeof filtro.orden, Prisma.EmpresaOrderByWithRelationInput> = {
-      razon_social: { razonSocial: direccion },
-      rut: { rut: direccion },
-      reciente: { updatedAt: direccion === 'asc' ? 'desc' : 'asc' },
-    };
-    const filas = await this.prisma.cliente.empresa.findMany({
-      where,
-      include: INCLUIR,
-      orderBy: [columnas[filtro.orden], { id: 'asc' }],
-      ...argsPagina(paginacion),
+  }
+
+  /**
+   * Las empresas a quienes más documentos válidos se les emitió en los últimos 12 meses, de más a
+   * menos, completadas con el resto por razón social hasta `limit`. Una sola página.
+   */
+  private async listarFrecuentes(
+    emisorId: string,
+    where: Prisma.EmpresaWhereInput,
+    paginacion: Paginacion,
+  ): Promise<Pagina<EmpresaCompleta>> {
+    const desde = new Date();
+    desde.setFullYear(desde.getFullYear() - 1);
+    const conteos = await this.prisma.cliente.dte.groupBy({
+      by: ['receptorId'],
+      where: {
+        emisorId,
+        receptorId: { not: null },
+        fechaEmision: { gte: desde },
+        estado: { notIn: ['borrador', 'descartado', 'rechazado', 'folio_anulado', 'anulado'] },
+      },
+      _count: { _all: true },
+      orderBy: { _count: { receptorId: 'desc' } },
+      take: 100,
     });
-    return pagina(filas.map(completa), paginacion);
+    const rango = new Map(conteos.map((c, i) => [c.receptorId as string, i]));
+    const frecuentes = (
+      await this.prisma.cliente.empresa.findMany({
+        where: { AND: [where, { id: { in: [...rango.keys()] } }] },
+        include: INCLUIR,
+      })
+    )
+      .sort((a, b) => rango.get(a.id)! - rango.get(b.id)!)
+      .slice(0, paginacion.limit);
+    const resto =
+      frecuentes.length < paginacion.limit
+        ? await this.prisma.cliente.empresa.findMany({
+            where: { AND: [where, { id: { notIn: frecuentes.map((e) => e.id) } }] },
+            include: INCLUIR,
+            orderBy: [{ razonSocial: 'asc' }, { id: 'asc' }],
+            take: paginacion.limit - frecuentes.length,
+          })
+        : [];
+    return { data: [...frecuentes, ...resto].map(completa), next_cursor: null };
   }
 
   async obtener(id: string): Promise<EmpresaCompleta> {

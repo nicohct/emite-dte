@@ -14,6 +14,7 @@ import type {
   UsoIa,
   VerificacionIa,
 } from '../tipos';
+import { useConfirmar } from '../ui/confirmacion';
 
 const GLOBAL = '*';
 
@@ -175,6 +176,7 @@ function Funciones({ e }: { e: EstadoIa }) {
 }
 
 function Proveedor({ clave, alCambiar }: { clave: ClaveIa; alCambiar: () => void }) {
+  const confirmar = useConfirmar();
   const [editando, setEditando] = useState(false);
   const [valor, setValor] = useState('');
   const [workspace, setWorkspace] = useState(clave.workspaceId ?? '');
@@ -219,11 +221,14 @@ function Proveedor({ clave, alCambiar }: { clave: ClaveIa; alCambiar: () => void
       return `${v.ok ? '' : 'Rechazada: '}${v.mensaje}${v.modelos.length ? ` (${v.modelos.slice(0, 4).join(', ')}…)` : ''}`;
     });
 
-  const quitar = () => {
+  const quitar = async () => {
     if (
-      !window.confirm(
-        `¿Quitar la clave de ${clave.nombre}? Las funciones que la usan dejarán de funcionar hasta guardar otra.`,
-      )
+      !(await confirmar({
+        titulo: `¿Quitar la clave de ${clave.nombre}?`,
+        descripcion: 'Las funciones que la usan dejarán de funcionar hasta guardar otra.',
+        confirmar: 'Quitar clave',
+        peligro: true,
+      }))
     ) {
       return;
     }

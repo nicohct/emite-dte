@@ -7,6 +7,7 @@ import { useCarga, useEmisor, useSesion } from '../hooks';
 import type { OrdenCompraDetalle, Pagina, Recibido } from '../tipos';
 import { EnviarCorreo } from './EnviarCorreo';
 import { EstadoOc, idProveedor } from './OrdenesCompra';
+import { useConfirmar } from '../ui/confirmacion';
 
 const FORMAS_PAGO: Record<number, string> = { 1: 'Contado', 2: 'Crédito', 3: 'Sin costo' };
 const EDITABLES = ['borrador', 'enviada', 'confirmada'];
@@ -20,7 +21,10 @@ const ESTADO_RECIBIDO: Record<string, string> = {
 };
 
 export function OrdenCompra() {
-  const emite = useSesion().puede('dte:emitir');
+  const confirmar = useConfirmar();
+  const sesion = useSesion();
+  const emite = sesion.tiene('compras:modificar');
+  const creaImportacion = sesion.tiene('compras:crear');
   const navegar = useNavigate();
   const { id = '' } = useParams();
   const oc = useCarga(() => get<OrdenCompraDetalle>(`/ordenes-compra/${id}`), [id]);
@@ -117,6 +121,23 @@ export function OrdenCompra() {
         {emite && o.estado !== 'anulada' && (
           <button disabled={!!ocupado} onClick={() => setCorreo(true)}>
             ✉ Enviar por correo
+          </button>
+        )}
+        {creaImportacion && o.moneda !== 'CLP' && !o.importacionId && o.estado !== 'anulada' && (
+          <button
+            disabled={!!ocupado}
+            title="Abre una carpeta de importación con esta orden, para sumar la DIN y los gastos"
+            onClick={() =>
+              void accion('importacion', async () => {
+                const i = await post<{ id: string }>('/importaciones', {
+                  emisorId: o.emisorId,
+                  ordenCompraIds: [o.id],
+                });
+                navegar(`/importaciones/${i.id}`);
+              })
+            }
+          >
+            {ocupado === 'importacion' ? 'Creando…' : 'Crear importación'}
           </button>
         )}
         {emite && VINCULABLES.includes(o.estado) && p.rut && (
@@ -318,8 +339,14 @@ export function OrdenCompra() {
                     <button
                       className="enlace"
                       disabled={!!ocupado}
-                      onClick={() => {
-                        if (!window.confirm('¿Deshacer esta recepción?')) return;
+                      onClick={async () => {
+                        if (
+                          !(await confirmar({
+                            titulo: '¿Deshacer esta recepción?',
+                            confirmar: 'Deshacer',
+                          }))
+                        )
+                          return;
                         void accion('deshacer', () =>
                           api('DELETE', `/ordenes-compra/${o.id}/recepciones/${r.id}`),
                         );

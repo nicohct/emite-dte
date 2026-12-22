@@ -19,10 +19,11 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { dejarCookieSesion } from '../auth/auth.controller';
 import { origenPermitido } from '../auth/auth.guard';
+import { condicionEmisor } from '../auth/contexto';
 import { AuthService, usuarioPublico, type SesionIniciada } from '../auth/auth.service';
 import { hashClave, problemaDeClave } from '../auth/claves';
 import { LimitadorIntentos } from '../auth/limitador';
-import { Publico } from '../auth/decoradores';
+import { Publico, Permiso } from '../auth/decoradores';
 import { auditar } from '../comun/auditoria';
 import { ConfigService, PrismaService } from '../comun/comun.module';
 import { validar } from '../comun/validacion';
@@ -146,7 +147,9 @@ export class PuestaEnMarchaService implements OnApplicationBootstrap {
 
   /** Qué falta configurar en cada emisor, para los pasos del asistente. */
   async pasos() {
+    const permitidos = condicionEmisor();
     const emisores = await this.prisma.cliente.emisor.findMany({
+      ...(permitidos ? { where: { id: permitidos } } : {}),
       orderBy: { createdAt: 'asc' },
       select: {
         id: true,
@@ -224,6 +227,7 @@ export class PuestaEnMarchaController {
   }
 
   @Get('pasos')
+  @Permiso('administracion:ver')
   pasos() {
     return this.servicio.pasos();
   }

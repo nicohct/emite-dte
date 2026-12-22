@@ -10,6 +10,7 @@ import {
   esquemaProveedorIa,
 } from './ia.schemas';
 import { IaService } from './ia.service';
+import { Permiso } from '../auth/decoradores';
 
 const esquemaParamProveedor = z.object({ proveedor: esquemaProveedorIa });
 
@@ -20,40 +21,47 @@ export class IaController {
 
   /** Claves por proveedor (sólo prefijos), límites, funciones con su disponibilidad y el mes en curso. */
   @Get()
+  @Permiso('administracion:ver')
   estado() {
     return this.ia.estado();
   }
 
   /** `?mes=AAAA-MM`: gasto por día, función, modelo y emisor. */
   @Get('consumo')
+  @Permiso('administracion:ver')
   consumo(@Query() query: Record<string, string>) {
     return this.ia.consumo(validar(esquemaConsultaConsumoIa, query).mes);
   }
 
   /** `?funcion=&emisorId=&mes=&limit=&cursor=`: cada llamada, de la más reciente a la más antigua. */
   @Get('usos')
+  @Permiso('administracion:ver')
   usos(@Query() query: Record<string, string>) {
     return this.ia.usos(validar(esquemaFiltroUsosIa, query), validar(esquemaPaginacion, query));
   }
 
   @Put('limites')
+  @Permiso('administracion:modificar')
   guardarLimites(@Body() cuerpo: unknown) {
     return this.ia.guardarLimites(validar(esquemaLimitesIa, cuerpo));
   }
 
   @Put('claves/:proveedor')
+  @Permiso('administracion:modificar')
   guardarClave(@Param('proveedor') proveedor: string, @Body() cuerpo: unknown) {
     const p = validar(esquemaParamProveedor, { proveedor }).proveedor;
     return this.ia.guardarClave(p, validar(esquemaClaveIa, cuerpo));
   }
 
   @Delete('claves/:proveedor')
+  @Permiso('administracion:modificar')
   @HttpCode(204)
   async quitarClave(@Param('proveedor') proveedor: string): Promise<void> {
     await this.ia.quitarClave(validar(esquemaParamProveedor, { proveedor }).proveedor);
   }
 
   @Post('claves/:proveedor/verificar')
+  @Permiso('administracion:modificar')
   @HttpCode(200)
   verificarClave(@Param('proveedor') proveedor: string) {
     return this.ia.verificarClave(validar(esquemaParamProveedor, { proveedor }).proveedor);

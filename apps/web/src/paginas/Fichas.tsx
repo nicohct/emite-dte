@@ -4,8 +4,17 @@ import { get, mensajeDeError } from '../api';
 import { Aviso, Cargando, Modal } from '../componentes';
 import { ESTADOS, TIPO_CORTO, fecha, numero, pesos, rut } from '../formato';
 import { BarrasMeses, SelectorAnio, Variacion, nombreMes, textoTramo } from '../graficos';
-import { useCarga, useSesion } from '../hooks';
-import type { DocumentoVenta, Empresa, EstadoDte, FichaCliente, FichaProducto } from '../tipos';
+import { useCarga, useEmisor, useSesion } from '../hooks';
+import type {
+  DocumentoVenta,
+  Empresa,
+  EstadoCuenta,
+  EstadoDte,
+  FichaCliente,
+  FichaProducto,
+  SentidoPago,
+} from '../tipos';
+import { VentanaEstadoCuenta } from './Antiguedad';
 import { FormEmpresa } from './Empresas';
 import { ventaNeta } from './Panel';
 import { FormProducto } from './Productos';
@@ -41,7 +50,9 @@ export function FichaClientePagina() {
     () => get<FichaCliente>(`/reportes/clientes/${id}?anio=${anio}`),
     [id, anio],
   );
-  const escribe = useSesion().puede('catalogo:escribir');
+  const sesion = useSesion();
+  const escribe = sesion.tiene('ventas:modificar', 'compras:modificar');
+  const verFinanzas = sesion.tiene('finanzas:ver');
   const [editando, setEditando] = useState<Empresa | null>(null);
   const [errorEditar, setErrorEditar] = useState<string | null>(null);
   const d = datos.datos;
@@ -123,6 +134,8 @@ export function FichaClientePagina() {
           <small>{d.productos.length} producto(s) distintos</small>
         </div>
       </div>
+
+      {verFinanzas && id && <SaldosEmpresa empresaId={id} />}
 
       <div className="tarjeta">
         <div className="filtros">
@@ -279,7 +292,7 @@ export function FichaProductoPagina() {
     () => get<FichaProducto>(`/reportes/productos/${id}?anio=${anio}`),
     [id, anio],
   );
-  const escribe = useSesion().puede('catalogo:escribir');
+  const escribe = useSesion().tiene('inventario:modificar');
   const [editando, setEditando] = useState(false);
   const d = datos.datos;
   if (datos.cargando && !d) return <Cargando />;
@@ -507,6 +520,61 @@ export function FichaProductoPagina() {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Lo que el cliente debe y lo que se le debe a él como proveedor, con el estado
+ * de cuenta de cada lado.
+ */
+function SaldosEmpresa({ empresaId }: { empresaId: string }) {
+  const { emisor } = useEmisor();
+  const [viendo, setViendo] = useState<SentidoPago | null>(null);
+  const saldos = useCarga(
+    () =>
+      Promise.all(
+        (['cobro', 'pago'] as const).map((s) =>
+          get<EstadoCuenta>(
+            `/pagos/estado-cuenta?emisorId=${emisor.id}&empresaId=${empresaId}&sentido=${s}`,
+          ),
+        ),
+      ),
+    [emisor.id, empresaId],
+  );
+  if (!saldos.datos) return <Aviso>{saldos.error}</Aviso>;
+  const [cobro, pago] = saldos.datos;
+  const vencido = (e: EstadoCuenta) => e.totales.total - e.totales.al_dia;
+  if (cobro!.totales.total === 0 && pago!.totales.total === 0) return null;
+  return (
+    <div className="cifras">
+      {(
+        [
+          ['cobro', cobro!, 'Nos debe'],
+          ['pago', pago!, 'Le debemos'],
+        ] as const
+      )
+        .filter(([, e]) => e.totales.total > 0)
+        .map(([s, e, titulo]) => (
+          <div key={s} className="cifra">
+            <span>{titulo}</span>
+            <strong>{pesos(e.totales.total)}</strong>
+            <small>
+              {vencido(e) > 0 ? `${pesos(vencido(e))} vencido · ` : 'Al día · '}
+              {e.totales.documentos} doc.{' '}
+              <button className="enlace" onClick={() => setViendo(s)}>
+                Estado de cuenta
+              </button>
+            </small>
+          </div>
+        ))}
+      {viendo && (
+        <VentanaEstadoCuenta
+          empresaId={empresaId}
+          sentido={viendo}
+          alCerrar={() => setViendo(null)}
+        />
+      )}
     </div>
   );
 }

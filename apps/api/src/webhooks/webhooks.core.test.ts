@@ -6,12 +6,68 @@ import {
   ESPERAS_REINTENTO_S,
   MAX_INTENTOS,
   Notificador,
+  destinoBloqueado,
   entregar,
+  esDireccionInterna,
   firmar,
+  hostsInternosPermitidos,
   leerInicio,
   nuevoSecreto,
   verificarFirma,
 } from './webhooks.core';
+
+const dnsPublico = async () => ['93.184.216.34'];
+
+describe('destino de un webhook (sin red interna)', () => {
+  it('reconoce direcciones internas, también IPv4 mapeada en IPv6', () => {
+    for (const ip of [
+      '127.0.0.1',
+      '10.1.2.3',
+      '172.18.0.5',
+      '192.168.1.1',
+      '169.254.169.254',
+      '0.0.0.0',
+      '::1',
+      'fd00::1',
+      'fe80::1',
+      '::ffff:127.0.0.1',
+    ]) {
+      expect(esDireccionInterna(ip), ip).toBe(true);
+    }
+    for (const ip of ['93.184.216.34', '1.1.1.1', '2606:4700::1111']) {
+      expect(esDireccionInterna(ip), ip).toBe(false);
+    }
+  });
+
+  it('bloquea nombres que resuelven a la red interna y deja pasar los permitidos', async () => {
+    const interno = async () => ['172.18.0.4'];
+    expect(await destinoBloqueado('http://gotenberg:3000/forms', interno, [])).toMatch(
+      /red interna/,
+    );
+    expect(await destinoBloqueado('http://169.254.169.254/latest', dnsPublico, [])).toMatch(
+      /red interna/,
+    );
+    expect(await destinoBloqueado('http://[::1]:3000/', dnsPublico, [])).toMatch(/red interna/);
+    expect(await destinoBloqueado('https://ejemplo.cl/hook', dnsPublico, [])).toBeNull();
+    expect(
+      await destinoBloqueado('http://conector:8080/webhooks', interno, ['conector']),
+    ).toBeNull();
+    const falla = async () => {
+      throw new Error('ENOTFOUND');
+    };
+    expect(await destinoBloqueado('https://no-existe.test/', falla, [])).toMatch(/resolver/);
+  });
+
+  it('permite el host del conector y los de WEBHOOK_HOSTS_INTERNOS', () => {
+    expect(
+      hostsInternosPermitidos({
+        CONECTOR_URL: 'http://conector:8080',
+        CONECTOR_ALIAS: 'ci-conector',
+        WEBHOOK_HOSTS_INTERNOS: ' Otro , ',
+      }),
+    ).toEqual(['otro', 'conector', 'ci-conector']);
+  });
+});
 
 describe('firma (Standard Webhooks)', () => {
   it('coincide con el vector de prueba de la especificación', () => {
@@ -109,7 +165,7 @@ describe('entregar', () => {
   it('envía el cuerpo fijo con headers firmados que el receptor puede verificar', async () => {
     const { cifrador, secreto, entrega, prisma } = escenario();
     const { fn, llamadas } = http(204, '');
-    expect(await entregar(prisma, cifrador, 'e1', fn)).toEqual({ estado: 'entregada' });
+    expect(await entregar(prisma, cifrador, 'e1', fn, dnsPublico)).toEqual({ estado: 'entregada' });
     const headers = llamadas[0]!.init.headers as Record<string, string>;
     expect(llamadas[0]!.init.body).toBe(entrega.cuerpo);
     expect(headers['webhook-id']).toBe('e1');
@@ -129,7 +185,7 @@ describe('entregar', () => {
 
   it('un error del destino se reprograma según el calendario', async () => {
     const { cifrador, entrega, prisma } = escenario();
-    const r = await entregar(prisma, cifrador, 'e1', http(500, 'caído').fn);
+    const r = await entregar(prisma, cifrador, 'e1', http(500, 'caído').fn, dnsPublico);
     expect(r).toEqual({ estado: 'reintentar', segundos: ESPERAS_REINTENTO_S[0] });
     expect(entrega).toMatchObject({
       estado: 'pendiente',
@@ -142,7 +198,7 @@ describe('entregar', () => {
 
   it('una redirección no se sigue y cuenta como fallo', async () => {
     const { cifrador, entrega, prisma } = escenario();
-    await entregar(prisma, cifrador, 'e1', http(302, '').fn);
+    await entregar(prisma, cifrador, 'e1', http(302, '').fn, dnsPublico);
     expect(entrega.ultimoError).toBe('Redirección 302 (no se sigue)');
   });
 
@@ -151,27 +207,29 @@ describe('entregar', () => {
     const falla = (async () => {
       throw new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED') });
     }) as unknown as typeof fetch;
-    expect((await entregar(prisma, cifrador, 'e1', falla)).estado).toBe('reintentar');
+    expect((await entregar(prisma, cifrador, 'e1', falla, dnsPublico)).estado).toBe('reintentar');
     expect(entrega.ultimoError).toBe('fetch failed: connect ECONNREFUSED');
   });
 
   it('agotado el calendario queda fallida', async () => {
     const { cifrador, entrega, prisma } = escenario({ intentos: MAX_INTENTOS - 1 });
-    expect(await entregar(prisma, cifrador, 'e1', http(503).fn)).toEqual({ estado: 'fallida' });
+    expect(await entregar(prisma, cifrador, 'e1', http(503).fn, dnsPublico)).toEqual({
+      estado: 'fallida',
+    });
     expect(entrega).toMatchObject({ estado: 'fallida', intentos: MAX_INTENTOS });
   });
 
   it('no toca una entrega que otro proceso tiene o que todavía no corresponde', async () => {
     const { cifrador, prisma } = escenario({ proximoIntentoEn: new Date(Date.now() + 60_000) });
     const { fn, llamadas } = http(200);
-    expect(await entregar(prisma, cifrador, 'e1', fn)).toEqual({ estado: 'omitida' });
+    expect(await entregar(prisma, cifrador, 'e1', fn, dnsPublico)).toEqual({ estado: 'omitida' });
     expect(llamadas).toHaveLength(0);
   });
 
   it('un webhook desactivado no recibe nada', async () => {
     const { cifrador, entrega, prisma } = escenario({ activo: false });
     const { fn, llamadas } = http(200);
-    expect(await entregar(prisma, cifrador, 'e1', fn)).toEqual({ estado: 'fallida' });
+    expect(await entregar(prisma, cifrador, 'e1', fn, dnsPublico)).toEqual({ estado: 'fallida' });
     expect(llamadas).toHaveLength(0);
     expect(entrega.ultimoError).toBe('El webhook está desactivado');
   });

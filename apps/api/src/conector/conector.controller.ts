@@ -5,6 +5,8 @@ import type { ReadableStream as StreamWeb } from 'node:stream/web';
 import { principalActual } from '../auth/contexto';
 import { ConfigService } from '../comun/config.service';
 import { FueraDeOpenApi } from '../openapi/inventario';
+import { Permiso } from '../auth/decoradores';
+import { exigirTodo } from '../auth/escalada';
 
 /** Prefijo bajo el que el navegador ve al conector. */
 export const PREFIJO_CONECTOR = '/api/v1/conector';
@@ -39,21 +41,26 @@ export class ConectorController {
   constructor(private readonly config: ConfigService) {}
 
   @Head('*')
+  @Permiso('administracion:ver')
   cabeceras(@Req() req: Request, @Res() res: Response): Promise<void> {
     return this.reenviar(req, res);
   }
 
   @Get('*')
+  @Permiso('administracion:ver')
   leer(@Req() req: Request, @Res() res: Response): Promise<void> {
     return this.reenviar(req, res);
   }
 
   @Post('*')
+  @Permiso('administracion:modificar')
   enviar(@Req() req: Request, @Res() res: Response): Promise<void> {
     return this.reenviar(req, res);
   }
 
   private async reenviar(req: Request, res: Response): Promise<void> {
+    // El conector es de toda la instalación: sólo un Administrador que ve todas las empresas.
+    exigirTodo();
     const base = this.config.valores.CONECTOR_URL?.replace(/\/+$/, '');
     if (!base) {
       throw new NotFoundException({

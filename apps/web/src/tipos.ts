@@ -21,6 +21,8 @@ export interface Emisor {
   email: string | null;
   casillaIntercambio: string | null;
   oficinaSii: string | null;
+  condicionesCotizacion?: string | null;
+  vigenciaCotizacionDias?: number | null;
   updatedAt: string;
 }
 
@@ -87,10 +89,21 @@ export interface Producto {
   controlaStock: boolean;
   stock: number;
   costoPromedio: number;
+  marca?: string | null;
+  /** GTIN: va al SII junto al código interno. */
+  codigoBarras?: string | null;
+  stockMinimo?: number | null;
+  proveedorPreferidoId?: string | null;
+  tieneFoto?: boolean;
   uso?: { documentos: number; cantidad: number; ultimaVez: string | null; clientes: number };
   /** Sólo en el detalle. */
   movimientosInventario?: number;
   precios?: Array<{ precioNeto: number; vigenteDesde: string }>;
+}
+
+export interface CategoriaProductos {
+  categoria: string;
+  productos: number;
 }
 
 export interface GrupoDuplicados {
@@ -153,6 +166,8 @@ export interface DteListado {
 export interface DteDetalle extends DteListado {
   emitido: boolean;
   cotizacionId: string | null;
+  /** Nota de crédito por devolución: sus líneas con inventario vuelven al stock. */
+  devuelveStock?: boolean;
   cotizacion: { id: string; numero: number } | null;
   tieneSobreSii: boolean;
   tieneSobreCliente: boolean;
@@ -396,9 +411,12 @@ export type Rol = 'admin' | 'emisor' | 'consulta';
 /** Respuesta de GET /auth/yo para una sesión de usuario. */
 export interface Yo {
   tipo: 'usuario';
-  usuario: { id: string; email: string; nombre: string; rol: Rol };
+  usuario: { id: string; email: string; nombre: string; rol: Rol; rolNombre?: string };
   debeCambiarClave: boolean;
   alcances: string[];
+  /** ADR-033: permisos de su rol («área:acción») y empresas que ve (null = todas). */
+  permisos?: { todo: boolean; lista: string[] };
+  emisores?: string[] | null;
   /** Admin con conector configurado: se muestra la sección «Conector». */
   conector: boolean;
 }
@@ -413,6 +431,23 @@ export interface Usuario {
   bloqueadoHasta: string | null;
   ultimoAcceso: string | null;
   createdAt: string;
+  /** Rol de la matriz; null = el rol base equivalente a `rol`. */
+  rolId?: string | null;
+  rolNombre?: string;
+  /** Empresas que puede ver; null = todas. */
+  emisorIds?: string[] | null;
+}
+
+/** Rol de la matriz de permisos (ADR-033). */
+export interface RolMatriz {
+  id: string;
+  clave: string | null;
+  nombre: string;
+  descripcion: string;
+  todo: boolean;
+  permisos: string[];
+  base: boolean;
+  usuarios: number;
 }
 
 export type AlcanceApiKey =
@@ -651,6 +686,8 @@ export interface Recibido {
 export type AccionSii = 'ACD' | 'ERM' | 'RCD' | 'RFP' | 'RFT';
 
 export interface RecibidoDetalle extends Recibido {
+  fechaVencimiento?: string | null;
+  categoriaGasto?: string | null;
   ordenCompra: { id: string; numero: number; estado: EstadoOrdenCompra; moneda: string } | null;
   impuestosAdicionales: Array<{ tipo: number; tasa?: number; monto: number }>;
   lineasEn: string | null;
@@ -1153,6 +1190,8 @@ export interface ProductoVentas {
   cantidad: number;
   monto: number;
   ultimaVez: string;
+  /** Costo de lo vendido según el kardex; null si no lleva inventario (sólo en el panel). */
+  costo?: number | null;
 }
 
 export interface DocumentoVenta {
@@ -1166,7 +1205,17 @@ export interface DocumentoVenta {
   montoTotal: number;
 }
 
+export interface MargenVentas {
+  ventas: number;
+  costo: number;
+  margen: number;
+  porcentaje: number | null;
+}
+
 export interface PanelVentas extends PeriodoReporte {
+  /** Mes (AAAA-MM) o trimestre (AAAA-Tn) pedido; null si es el año. */
+  periodo?: string | null;
+  margen?: MargenVentas;
   totales: { actual: MontosVenta; anterior: MontosVenta; clientes: number };
   meses: MesVenta[];
   clientes: ClienteVentas[];
@@ -1252,7 +1301,13 @@ export interface ListadoInventario {
 }
 
 export type TipoMovimientoInventario =
-  'stock_inicial' | 'entrada_compra' | 'salida_venta' | 'ajuste' | 'reverso' | 'ajuste_costo';
+  | 'stock_inicial'
+  | 'entrada_compra'
+  | 'salida_venta'
+  | 'ajuste'
+  | 'reverso'
+  | 'ajuste_costo'
+  | 'devolucion_venta';
 
 export interface MovimientoInventario {
   id: string;
@@ -1307,6 +1362,19 @@ export interface Gasto {
   tipoCambio: number | null;
   monto: number;
   notas: string | null;
+  cuentaId: string | null;
+  cuenta?: { id: string; nombre: string } | null;
+  recurrente: boolean;
+}
+
+export interface PaginaGastos extends Pagina<Gasto> {
+  totales: { gastos: number; monto: number };
+}
+
+export interface CategoriaGasto {
+  categoria: string;
+  gastos: number;
+  monto: number;
 }
 
 interface CamposImportacion {
@@ -1514,4 +1582,628 @@ export interface ConsumoIa {
   porModelo: Array<{ modelo: string } & TotalConsumoIa>;
   porEmisor: Array<{ emisorId: string | null } & TotalConsumoIa>;
   porResultado: { ok: number; sin_datos: number; error: number };
+}
+
+/** Respuesta de `GET /inicio`. Cada sección llega `null` sin permiso. */
+export interface PendienteInicio {
+  clave: string;
+  area: 'ventas' | 'compras' | 'finanzas' | 'configuracion';
+  cantidad: number;
+  texto: string;
+  enlace: string;
+  urgencia: 'alta' | 'normal';
+}
+
+export interface AlertaInicio {
+  clave: string;
+  nivel: 1 | 2 | 3;
+  titulo: string;
+  texto: string;
+  enlace: string;
+}
+
+export interface ResumenInicio {
+  pendientes: PendienteInicio[];
+  alertas: AlertaInicio[];
+  ultimosClientes: Array<{
+    empresaId: string;
+    razonSocial: string;
+    rut: string;
+    ultimoDteId: string;
+    tipoDte: number;
+    fecha: string;
+    montoTotal: number;
+  }> | null;
+  indicadores: {
+    mes: string;
+    ventas: { documentos: number; neto: number; total: number } | null;
+    iva: { estimado: number; fechaPago: string } | null;
+  };
+  puestaEnMarcha: { certificado: boolean; caf: boolean; plantilla: boolean } | null;
+}
+
+/** Un cambio de catálogo o configuración (tabla `auditoria`). */
+export interface RegistroAuditoria {
+  id: string;
+  en: string;
+  tabla: string;
+  registroId: string;
+  accion: string;
+  actorTipo: 'usuario' | 'api_key' | 'sistema';
+  actorId: string | null;
+  actor: string | null;
+  campos: string[];
+  antes: unknown;
+  despues: unknown;
+}
+
+/** Producto bajo su stock mínimo, con la compra sugerida (GET /inventario/por-reponer). */
+export interface ProductoPorReponer extends SaldoInventario {
+  stockMinimo: number;
+  enCamino: number;
+  sugerido: number;
+  proveedor: { id: string; razonSocial: string; rut: string | null } | null;
+  ultimoPrecio: {
+    proveedorId: string;
+    proveedor: string;
+    moneda: string;
+    precioUnitario: number;
+    fecha: string;
+  } | null;
+}
+
+export type EstadoPasoCierre = 'listo' | 'pendiente' | 'sin_datos' | 'aviso';
+
+/** Asistente «Cerrar mes» (GET /registro/:periodo/cierre). */
+export interface CierreMes {
+  periodo: string;
+  pasos: Array<{
+    clave: 'ventas' | 'compras' | 'recibidos' | 'iva' | 'declarado';
+    titulo: string;
+    estado: EstadoPasoCierre;
+    resumen: string;
+    detalle: string[];
+    enlace: string;
+  }>;
+  listo: boolean;
+  totalAPagar: number | null;
+  fechaPago: string | null;
+}
+
+// --- Cobros y pagos ---
+
+export type SentidoPago = 'cobro' | 'pago';
+export type MedioPago = 'transferencia' | 'efectivo' | 'cheque' | 'tarjeta' | 'deposito' | 'otro';
+export type EstadoPago = 'pendiente' | 'parcial' | 'vencida' | 'pagada';
+
+export interface CuentaTesoreria {
+  id: string;
+  nombre: string;
+  tipo: 'banco' | 'caja' | 'otra';
+  banco: string | null;
+  numero: string | null;
+  moneda: string;
+  saldoInicial: number;
+  saldoInicialFecha: string;
+  activa: boolean;
+  cobrado: number;
+  pagado: number;
+  gastado: number;
+  traspasado: number;
+  fintocConectada?: boolean;
+  /** Tiene columnas de cartola elegidas a mano. */
+  columnasCartola?: boolean;
+  /** Tiene guardada la clave de sus cartolas protegidas. */
+  claveCartola?: boolean;
+  fintocAccountId?: string | null;
+  fintocSincronizadoEn?: string | null;
+  saldo: number;
+}
+
+export interface DocumentoPorPagar {
+  id: string;
+  sentido: SentidoPago;
+  tipoDte: number;
+  folio: number;
+  fechaEmision: string;
+  vencimiento: string;
+  contraparte: { id: string | null; rut: string | null; razonSocial: string };
+  categoriaGasto: string | null;
+  total: number;
+  notasCredito: number;
+  pagado: number;
+  saldo: number;
+  estado: EstadoPago;
+  diasVencido: number;
+}
+
+export interface TramosAntiguedad {
+  al_dia: number;
+  '0_30': number;
+  '31_60': number;
+  '61_90': number;
+  mas_90: number;
+  total: number;
+}
+
+export interface Antiguedad {
+  corte: string;
+  filas: Array<
+    TramosAntiguedad & {
+      contraparte: DocumentoPorPagar['contraparte'];
+      documentos: number;
+      venceDesde: string;
+    }
+  >;
+  totales: TramosAntiguedad & { documentos: number };
+}
+
+export interface EstadoCuenta {
+  corte: string;
+  empresa: { id: string; rut: string; razonSocial: string };
+  correos: string[];
+  documentos: DocumentoPorPagar[];
+  pagos: PagoRegistrado[];
+  totales: TramosAntiguedad & { documentos: number };
+}
+
+export interface ResultadoRecordatorios {
+  simulado: boolean;
+  encolados: number;
+  data: Array<{
+    empresaId: string;
+    razonSocial: string;
+    para: string[];
+    documentos: number;
+    total: number;
+    vencido: number;
+    asunto: string;
+    texto: string;
+    encolado: boolean;
+    motivo: string | null;
+  }>;
+  sinFicha: string[];
+}
+
+export interface ConfigPagos {
+  pagosDesde: string | null;
+  plantillaRecordatorio: string | null;
+  plantillaPorOmision: string;
+}
+
+export interface ListadoPorPagar {
+  data: DocumentoPorPagar[];
+  truncado: boolean;
+  totales: { documentos: number; saldo: number; vencido: number };
+}
+
+export interface PagoRegistrado {
+  id: string;
+  sentido: SentidoPago;
+  fecha: string;
+  monto: number;
+  medio: MedioPago;
+  referencia: string | null;
+  notas: string | null;
+  anuladoEn: string | null;
+  anuladoMotivo: string | null;
+  cuenta: { id: string; nombre: string } | null;
+  empresa: { id: string; razonSocial: string; rut: string | null } | null;
+  asignaciones: Array<{
+    id: string;
+    monto: number;
+    dte: { id: string; tipoDte: number; folio: number | null } | null;
+    recibido: { id: string; tipoDte: number; folio: number; razonSocialEmisor: string } | null;
+  }>;
+}
+
+export interface MovimientoFlujo {
+  fecha: string;
+  monto: number;
+  categoria: 'cobro' | 'pago' | 'iva' | 'gasto';
+  concepto: string;
+  estimado?: boolean;
+}
+
+export interface SemanaFlujo {
+  desde: string;
+  hasta: string;
+  entradas: number;
+  salidas: { pagos: number; iva: number; gastos: number; total: number };
+  neto: number;
+  saldo: number;
+  movimientos: MovimientoFlujo[];
+}
+
+export interface ProyeccionCaja {
+  hoy: string;
+  saldoInicial: number;
+  cuentas: Array<{ id: string; nombre: string; saldo: number }>;
+  semanas: SemanaFlujo[];
+  fuera: { entradas: number; salidas: number };
+  avisos: string[];
+}
+
+export interface FlujoReal {
+  meses: Array<{ periodo: string; cobrado: number; pagado: number; gastos: number; neto: number }>;
+  totales: { cobrado: number; pagado: number; gastos: number; neto: number };
+}
+
+export interface ResultadoPeriodo {
+  desde: string;
+  hasta: string;
+  ventas: number;
+  compras: number;
+  gastos: number;
+  resultado: number;
+}
+
+export interface ResumenFinanzas {
+  hoy: string;
+  porCobrar: { total: number; vencido: number; documentos: number };
+  porPagar: { total: number; vencido: number; documentos: number };
+  saldoCuentas: number;
+  cuentas: Array<{ id: string; nombre: string; saldo: number }>;
+  iva: {
+    mes: { periodo: string; aPagar: number; fechaPago: string; enCurso: boolean } | null;
+    anterior: { periodo: string; aPagar: number; fechaPago: string } | null;
+  };
+  resultado: { mes: ResultadoPeriodo; anio: ResultadoPeriodo };
+  avisos: string[];
+}
+
+export interface MovimientoLeido {
+  fecha: string;
+  glosa: string;
+  documento: string | null;
+  monto: number;
+  saldo: number | null;
+}
+
+export interface ResultadoCartola {
+  simulado: boolean;
+  formato: 'mt940' | 'tabla' | 'santander' | 'columnas';
+  movimientos: number;
+  nuevos: number;
+  duplicados: number;
+  desde: string;
+  hasta: string;
+  abonos: number;
+  cargos: number;
+  saldoInicial: number | null;
+  saldoFinal: number | null;
+  avisos: string[];
+  muestra: MovimientoLeido[];
+  cartolaId: string | null;
+}
+
+export interface CartolaBancaria {
+  id: string;
+  cuentaId: string;
+  cuenta: { id: string; nombre: string };
+  formato: string;
+  archivoNombre: string;
+  desde: string;
+  hasta: string;
+  saldoInicial: number | null;
+  saldoFinal: number | null;
+  movimientos: number;
+  nuevos: number;
+  duplicados: number;
+  pendientes: number;
+  createdAt: string;
+}
+
+export type EstadoMovimientoBancario = 'pendiente' | 'conciliado' | 'ignorado';
+
+export interface MovimientoBancario {
+  id: string;
+  cuentaId: string;
+  cartolaId: string;
+  cuenta?: { id: string; nombre: string };
+  fecha: string;
+  glosa: string;
+  documento: string | null;
+  monto: number;
+  saldo: number | null;
+  estado: EstadoMovimientoBancario;
+  pagoId: string | null;
+  gastoId: string | null;
+  traspasoId: string | null;
+  creadoAlConciliar: boolean;
+  nota: string | null;
+  conciliadoEn: string | null;
+  pago?: { id: string; sentido: SentidoPago; monto: number; anuladoEn: string | null } | null;
+  gasto?: { id: string; descripcion: string; categoria: string | null } | null;
+}
+
+export interface PaginaMovimientosBancarios extends Pagina<MovimientoBancario> {
+  totales: Record<EstadoMovimientoBancario, { movimientos: number; monto: number }>;
+}
+
+export interface ReglaConciliacion {
+  id: string;
+  patron: string;
+  sentido: 'abono' | 'cargo';
+  accion: 'gasto' | 'traspaso' | 'ignorar';
+  categoria: string | null;
+  descripcion: string | null;
+  cuentaDestinoId: string | null;
+  usos: number;
+}
+
+export interface SugerenciaConciliacion {
+  tipo: 'documentos' | 'pago' | 'regla';
+  puntaje: number;
+  motivos: string[];
+  documentos?: Array<{
+    id: string;
+    monto: number;
+    tipoDte: number;
+    folio: number;
+    saldo: number;
+    vencimiento: string;
+  }>;
+  contraparte?: string;
+  pagoId?: string;
+  pago?: {
+    id: string;
+    sentido: SentidoPago;
+    fecha: string;
+    monto: number;
+    cuentaId: string | null;
+    contraparte: string | null;
+  };
+  regla?: ReglaConciliacion;
+}
+
+export interface SugerenciasConciliacion {
+  pendientes: number;
+  data: Array<{ movimiento: MovimientoBancario; sugerencias: SugerenciaConciliacion[] }>;
+}
+
+export interface CuadraturaCuenta {
+  cuenta: { id: string; nombre: string };
+  saldoAplicacion: number;
+  banco: { saldo: number; fecha: string } | null;
+  pendientes: { movimientos: number; monto: number };
+  diferencia: number | null;
+}
+
+export type TipoCuentaContable = 'activo' | 'pasivo' | 'patrimonio' | 'ingreso' | 'gasto';
+
+export interface CuentaContable {
+  id: string;
+  codigo: string;
+  nombre: string;
+  tipo: TipoCuentaContable;
+  imputable: boolean;
+  sistema: string | null;
+  activa: boolean;
+  /** Código del clasificador SII (DJ 1847 y 1926); null en una subcuenta que hereda el de su madre. */
+  codigoSii: string | null;
+  conceptoSii: number | null;
+  nombreOficial: string | null;
+  /** Cuenta del plan base de la que viene; null en las cuentas propias. */
+  baseCodigo: string | null;
+  nivel: number;
+  lineas: number;
+  codigoSiiEfectivo: string | null;
+  conceptoSiiEfectivo: number | null;
+  heredado: boolean;
+  sinCodigoSii: boolean;
+}
+
+export type RegimenTributario = 'semi_integrado' | 'pro_pyme' | 'pro_pyme_transparente';
+
+export interface ConfigContable {
+  regimen: RegimenTributario | null;
+  planVersion: number | null;
+  dj1847Obligatoria: boolean;
+}
+
+export interface ProveedorContable {
+  rut: string;
+  nombre: string;
+  documentos: number;
+  cuenta: { id: string; codigo: string; nombre: string } | null;
+}
+
+export interface ReporteDj1847 {
+  anio: number;
+  desde: string;
+  hasta: string;
+  regimen: RegimenTributario | null;
+  obligatoria: boolean;
+  filas: Array<{
+    id: string;
+    codigo: string;
+    nombre: string;
+    codigoSii: string | null;
+    conceptoSii: number | null;
+    deudor: number;
+    acreedor: number;
+  }>;
+  porCodigoSii: Array<{ codigoSii: string; nombre: string; deudor: number; acreedor: number }>;
+  faltantes: Array<{ id: string; codigo: string; nombre: string; motivo: string }>;
+  cuadra: boolean;
+  listo: boolean;
+}
+
+export interface ConflictoPlanCuentas {
+  codigo: string;
+  nombre: string;
+  motivo: string;
+}
+
+export interface VersionPlanCuentas {
+  version: number | null;
+  vigente: number;
+  cambios: Array<{ version: number; cambios: string[] }>;
+  cuentasNuevas: number;
+  cuentasCorregidas: number;
+  conflictos: ConflictoPlanCuentas[];
+}
+
+export interface ResultadoPlanBase {
+  version: number;
+  cuentas: number;
+  actualizadas: number;
+  categorias: number;
+  conflictos: ConflictoPlanCuentas[];
+}
+
+export interface ClasificadorSii {
+  codigos: Array<{ codigo: string; nombre: string }>;
+  conceptos: Array<{
+    codigo: number;
+    grupo: 'ingresos' | 'costo_directo' | 'gastos';
+    nombre: string;
+  }>;
+}
+
+export interface CategoriaContable {
+  categoria: string;
+  nombre: string;
+  usos: number;
+  cuenta: { id: string; codigo: string; nombre: string } | null;
+}
+
+export type OrigenAsiento =
+  'venta' | 'compra' | 'cobro' | 'pago' | 'gasto' | 'traspaso' | 'manual' | 'apertura' | 'cierre';
+
+export interface AsientoContable {
+  id: string;
+  numero: number;
+  fecha: string;
+  glosa: string;
+  origen: OrigenAsiento;
+  origenId: string | null;
+  anuladoEn: string | null;
+  anuladoMotivo: string | null;
+  debe: number;
+  haber: number;
+  lineas: Array<{
+    id: string;
+    cuentaId: string;
+    cuenta: { id: string; codigo: string; nombre: string };
+    debe: number;
+    haber: number;
+    glosa: string | null;
+  }>;
+}
+
+export interface ResultadoContabilizar {
+  creados: number;
+  rehechos: number;
+  anulados: number;
+  sinCambios: number;
+  errores: string[];
+  /** Si el rango tocaba un periodo cerrado, desde dónde se contabilizó. */
+  desde?: string;
+}
+
+export interface CierresContables {
+  cerradoHasta: string | null;
+  cierres: Array<{ id: string; hasta: string; creadoEn: string }>;
+  aniosCerrados: Array<{ anio: number; asientoId: string; numero: number }>;
+}
+
+export interface ResultadoCierreAnual {
+  anio: number;
+  resultado: number;
+  asientoCierre: number;
+  asientoApertura: number | null;
+  cerradoHasta: string;
+}
+
+export interface ColumnasBalance {
+  debe: number;
+  haber: number;
+  deudor: number;
+  acreedor: number;
+  activo: number;
+  pasivo: number;
+  perdida: number;
+  ganancia: number;
+}
+
+export interface BalanceOchoColumnas {
+  desde: string;
+  hasta: string;
+  filas: Array<
+    ColumnasBalance & { id: string; codigo: string; nombre: string; tipo: TipoCuentaContable }
+  >;
+  sumas: ColumnasBalance;
+  resultado: { utilidad: number; perdida: number };
+  totales: ColumnasBalance;
+  cuadra: boolean;
+}
+
+export interface GrupoResultados {
+  codigo: string;
+  nombre: string;
+  cuentas: Array<{ id: string; codigo: string; nombre: string; monto: number }>;
+  total: number;
+}
+
+export interface EstadoResultados {
+  desde: string;
+  hasta: string;
+  ingresos: GrupoResultados[];
+  gastos: GrupoResultados[];
+  totalIngresos: number;
+  totalGastos: number;
+  resultado: number;
+}
+
+export interface CuentaMayor {
+  cuenta: { id: string; codigo: string; nombre: string; tipo: TipoCuentaContable };
+  saldoInicial: number;
+  movimientos: Array<{
+    fecha: string;
+    numero: number;
+    glosa: string;
+    debe: number;
+    haber: number;
+    saldo: number;
+  }>;
+  debe: number;
+  haber: number;
+  saldoFinal: number;
+  truncado: boolean;
+}
+
+export interface LibroMayor {
+  desde: string;
+  hasta: string;
+  cuentas: CuentaMayor[];
+}
+
+export interface LibroDiario {
+  desde: string;
+  hasta: string;
+  asientos: AsientoContable[];
+  debe: number;
+  haber: number;
+  truncado: boolean;
+}
+
+export type RolColumnaCartola =
+  'fecha' | 'glosa' | 'documento' | 'cargo' | 'abono' | 'monto' | 'saldo';
+
+/** Columnas elegidas a mano para una cartola (índices desde 0; -1 sin fila de títulos). */
+export interface MapeoCartola {
+  filaEncabezado: number;
+  columnas: Partial<Record<RolColumnaCartola, number>>;
+  fechas: 'dma' | 'mda';
+  centavos: boolean;
+  invertirSigno: boolean;
+}
+
+export interface VistaPreviaCartola {
+  lectorPropio: 'mt940' | 'santander' | null;
+  filas: string[][];
+  guardado: MapeoCartola | null;
+  sugerido: MapeoCartola | null;
 }

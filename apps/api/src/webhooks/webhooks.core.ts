@@ -1,4 +1,6 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import { BlockList, isIP } from 'node:net';
 import type { Cotizacion, Dte, PrismaClient } from '@emite-dte/database';
 import type { Cifrador } from '../comun/cifrado';
 
@@ -225,6 +227,7 @@ export async function entregar(
   cifrador: Cifrador,
   entregaId: string,
   http: typeof fetch = fetch,
+  resolver: Resolver = resolverDns,
 ): Promise<ResultadoEntrega> {
   const ahora = new Date();
   // Tomarla con un arriendo: el barrido y la cola pueden traer la misma entrega dos veces. La
@@ -258,6 +261,8 @@ export async function entregar(
   let respuesta: string | null = null;
   let error: string;
   try {
+    const bloqueo = await destinoBloqueado(entrega.webhook.url, resolver);
+    if (bloqueo) throw new Error(bloqueo);
     const r = await http(entrega.webhook.url, {
       method: 'POST',
       redirect: 'manual',
@@ -272,7 +277,8 @@ export async function entregar(
       body: entrega.cuerpo,
     });
     status = r.status;
-    respuesta = await leerInicio(r, 1000);
+    // El cuerpo de una respuesta fallida no se guarda: no sirve para leer servicios ajenos.
+    respuesta = r.ok ? await leerInicio(r, 1000) : null;
     if (r.ok) {
       await prisma.webhookEntrega.update({
         where: { id: entregaId },
@@ -351,4 +357,87 @@ export async function entregasAtrasadas(prisma: PrismaClient, limite = 100): Pro
     take: limite,
   });
   return filas.map((f) => f.id);
+}
+
+// --- Destino: nada de red interna salvo lo permitido ---
+
+export type Resolver = (host: string) => Promise<string[]>;
+
+const resolverDns: Resolver = async (host) =>
+  (await lookup(host, { all: true, verbatim: true })).map((d) => d.address);
+
+/** Rangos que un webhook no puede alcanzar: loopback, red privada, enlace local (metadatos), etc. */
+const INTERNAS = new BlockList();
+for (const [red, prefijo] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.168.0.0', 16],
+  ['198.18.0.0', 15],
+  ['224.0.0.0', 3],
+] as const) {
+  INTERNAS.addSubnet(red, prefijo, 'ipv4');
+}
+for (const [red, prefijo] of [
+  ['::', 128],
+  ['::1', 128],
+  ['fc00::', 7],
+  ['fe80::', 10],
+  ['ff00::', 8],
+] as const) {
+  INTERNAS.addSubnet(red, prefijo, 'ipv6');
+}
+
+export function esDireccionInterna(ip: string): boolean {
+  const mapeada = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip)?.[1];
+  if (mapeada) return esDireccionInterna(mapeada);
+  const familia = isIP(ip);
+  if (familia === 0) return true;
+  return INTERNAS.check(ip, familia === 4 ? 'ipv4' : 'ipv6');
+}
+
+/**
+ * Hosts internos permitidos: el del conector (`CONECTOR_URL`, `CONECTOR_ALIAS`) y los de
+ * `WEBHOOK_HOSTS_INTERNOS` (separados por coma), para webhooks que van por la red de Docker.
+ */
+export function hostsInternosPermitidos(env: NodeJS.ProcessEnv = process.env): string[] {
+  const hosts = (env.WEBHOOK_HOSTS_INTERNOS ?? '').split(',');
+  if (env.CONECTOR_URL) {
+    try {
+      hosts.push(new URL(env.CONECTOR_URL).hostname);
+    } catch {
+      // URL inválida: la config la rechaza al arrancar la API.
+    }
+  }
+  if (env.CONECTOR_ALIAS) hosts.push(env.CONECTOR_ALIAS);
+  return hosts.map((h) => h.trim().toLowerCase()).filter(Boolean);
+}
+
+/** Motivo para no entregar a esa URL, o null si se puede. */
+export async function destinoBloqueado(
+  url: string,
+  resolver: Resolver,
+  permitidos: string[] = hostsInternosPermitidos(),
+): Promise<string | null> {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  } catch {
+    return 'URL inválida';
+  }
+  if (permitidos.includes(host)) return null;
+  let direcciones: string[];
+  try {
+    direcciones = isIP(host) ? [host] : await resolver(host);
+  } catch {
+    return `No se pudo resolver ${host}`;
+  }
+  if (!direcciones.length || direcciones.some(esDireccionInterna)) {
+    return `Destino en red interna no permitido (${host}); agréguelo a WEBHOOK_HOSTS_INTERNOS si es suyo`;
+  }
+  return null;
 }

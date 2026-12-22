@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -29,7 +30,7 @@ import {
   type FormaPago,
   type TipoDte,
 } from '@emite-dte/shared';
-import { actorActual, exigirEmisor } from '../auth/contexto';
+import { actorActual, concedido, condicionEmisor, exigirEmisor } from '../auth/contexto';
 import { ColaService, PrismaService } from '../comun/comun.module';
 import { escribirCsv, fechaCsv, numeroCsvSalida } from '../comun/csv';
 import { argsPagina, pagina, type Pagina, type Paginacion } from '../comun/paginacion';
@@ -119,8 +120,9 @@ export class DtesService {
     const [desde, hasta] = filtro.periodo
       ? rangoDelMes(filtro.periodo)
       : [filtro.desde, filtro.hasta];
+    const emisorId = condicionEmisor(filtro.emisorId);
     return {
-      ...(filtro.emisorId ? { emisorId: filtro.emisorId } : {}),
+      ...(emisorId ? { emisorId } : {}),
       ...(filtro.tipo ? { tipoDte: filtro.tipo } : {}),
       ...(filtro.origen ? { origen: filtro.origen } : {}),
       // Sin filtro de estado no aparecen los borradores descartados.
@@ -214,6 +216,45 @@ export class DtesService {
       ...argsPagina(paginacion),
     });
     return pagina(await this.conRespuestaCliente(filas), paginacion);
+  }
+
+  /**
+   * Guías de despacho emitidas a un cliente (traslados que son o serán venta: indicador 1, 2 o 3)
+   * que ninguna factura del mismo ambiente cita aún. Una factura en borrador también cuenta como
+   * citándola: así no se factura dos veces mientras se prepara. Las más antiguas primero.
+   */
+  async guiasPorFacturar(emisorId: string, receptorId: string): Promise<DteListado[]> {
+    const emisor = await this.emisores.obtener(emisorId);
+    const guias = await this.prisma.cliente.dte.findMany({
+      where: {
+        emisorId,
+        receptorId,
+        ambiente: emisor.ambiente,
+        tipoDte: 52,
+        folio: { not: null },
+        indTraslado: { in: [1, 2, 3] },
+        estado: { in: ['emitido', 'enviado_sii', 'aceptado', 'aceptado_reparos', 'importado'] },
+      },
+      select: COLUMNAS_LISTADO,
+      orderBy: [{ fechaEmision: 'asc' }, { folio: 'asc' }],
+      take: 200,
+    });
+    if (guias.length === 0) return [];
+    const citadas = await this.prisma.cliente.dteReferencia.findMany({
+      where: {
+        tipoDocRef: '52',
+        folioRef: { in: guias.map((g) => String(g.folio)) },
+        dte: {
+          emisorId,
+          ambiente: emisor.ambiente,
+          tipoDte: { in: [33, 34] },
+          estado: { notIn: ['descartado', 'rechazado', 'anulado', 'folio_anulado'] },
+        },
+      },
+      select: { folioRef: true },
+    });
+    const facturadas = new Set(citadas.map((c) => c.folioRef));
+    return this.conRespuestaCliente(guias.filter((g) => !facturadas.has(String(g.folio))));
   }
 
   /** Agrega el acuse de recibo o el reclamo del cliente según el Registro de Ventas del SII. */
@@ -415,6 +456,8 @@ export class DtesService {
    * misma clave retoma ese borrador en vez de crear otro.
    */
   async crear(datos: DatosDte, idempotencia?: Ejecucion): Promise<DteCompleto> {
+    // `emitir: true` firma y envía al SII: exige lo mismo que POST /dtes/:id/emitir.
+    if (datos.emitir) exigirPermisoEmitir();
     if (idempotencia?.dteIdPrevio) return this.retomar(idempotencia.dteIdPrevio, datos.emitir);
     const emisor = await this.emisores.obtener(datos.emisorId);
     const tipo = datos.tipoDte as TipoDte;
@@ -462,6 +505,7 @@ export class DtesService {
           ? { transporte: datos.transporte as unknown as Prisma.InputJsonValue }
           : {}),
         observaciones: datos.observaciones,
+        devuelveStock: datos.tipoDte === 61 && datos.devolucionStock === true,
         estado: 'borrador',
         items: { create: filasItems(items, calculo) },
         referencias: { create: filasReferencias(datos.referencias ?? []) },
@@ -547,6 +591,7 @@ export class DtesService {
             ? (plan.transporte as unknown as Prisma.InputJsonValue)
             : Prisma.DbNull,
           observaciones: plan.observaciones,
+          devuelveStock: tipo === 61 && (datos.devolucionStock ?? actual.devuelveStock) === true,
           items: { create: filasItems(items, calculo) },
           referencias: { create: filasReferencias(plan.referencias) },
         },
@@ -644,7 +689,16 @@ export class DtesService {
           vigente.tipoDte,
         );
         const caf = await this.folios.cafDescifrado(tx, cafId);
-        const documento = aDocumento(vigente, emisor, folio);
+        // El código de barras del catálogo va como segundo CdgItem.
+        const conBarras = await tx.producto.findMany({
+          where: {
+            id: { in: vigente.items.flatMap((i) => (i.productoId ? [i.productoId] : [])) },
+            codigoBarras: { not: null },
+          },
+          select: { id: true, codigoBarras: true },
+        });
+        const barras = new Map(conBarras.map((p) => [p.id, p.codigoBarras!]));
+        const documento = aDocumento(vigente, emisor, folio, barras);
         const resultado = emitirDte(documento, caf, cert);
         const resolucion = { numero: emisor.nroResolucion, fecha: aFecha(emisor.fechaResolucion) };
         const sobreSii = construirSobre([resultado], cert, {
@@ -825,7 +879,12 @@ function aFecha(valor: Date | null): string {
 }
 
 /** Reconstruye el documento de negocio desde las filas; el XML sale sólo de aquí. */
-function aDocumento(dte: DteCompleto, emisor: Emisor, folio: number): DocumentoDte {
+function aDocumento(
+  dte: DteCompleto,
+  emisor: Emisor,
+  folio: number,
+  barras: Map<string, string> = new Map(),
+): DocumentoDte {
   return {
     tipo: dte.tipoDte as TipoDte,
     folio,
@@ -846,6 +905,7 @@ function aDocumento(dte: DteCompleto, emisor: Emisor, folio: number): DocumentoD
     receptor: dte.receptorSnapshot as unknown as Receptor,
     items: dte.items.map((item) => ({
       codigo: item.codigo ?? undefined,
+      codigoBarras: item.productoId ? barras.get(item.productoId) : undefined,
       nombre: item.nombre,
       descripcion: item.descripcion ?? undefined,
       cantidad: Number(item.cantidad),
@@ -872,4 +932,13 @@ function aDocumento(dte: DteCompleto, emisor: Emisor, folio: number): DocumentoD
       : undefined,
     transporte: (dte.transporte ?? undefined) as DatosTransporte | undefined,
   };
+}
+
+/** Emitir al SII es «ventas:sensible» (ADR-033), también por `POST /dtes` con `emitir: true`. */
+export function exigirPermisoEmitir(): void {
+  if (!concedido('ventas:sensible')) {
+    throw new ForbiddenException({
+      error: { code: 'SIN_PERMISO', message: 'Emitir al SII requiere el permiso ventas:sensible' },
+    });
+  }
 }

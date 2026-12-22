@@ -13,7 +13,7 @@ import {
   StreamableFile,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import { Alcance } from '../auth/decoradores';
+import { Alcance, Permiso } from '../auth/decoradores';
 import { esquemaPaginacion } from '../comun/paginacion';
 import { validar } from '../comun/validacion';
 import {
@@ -22,6 +22,7 @@ import {
   esquemaDte,
   esquemaEdicion,
   esquemaFiltroDtes,
+  esquemaGuiasPorFacturar,
 } from './dtes.schemas';
 import { DtesService } from './dtes.service';
 import { IdempotenciaService, type Respuesta } from './idempotencia';
@@ -46,13 +47,27 @@ export class DtesController {
 
   /** `?emisorId=&tipo=&estado=a,b&receptor_id=&q=&folio=&desde=&hasta=&limit=&cursor=` */
   @Get()
+  @Permiso('ventas:ver')
   @Alcance('dte:leer')
   listar(@Query() query: Record<string, string>) {
     return this.dtes.listar(validar(esquemaFiltroDtes, query), validar(esquemaPaginacion, query));
   }
 
+  /**
+   * Guías de despacho de un cliente que ninguna factura (vigente o en borrador) cita todavía: las
+   * que se pueden juntar en una factura. `?emisorId=&receptor_id=`
+   */
+  @Get('guias-por-facturar')
+  @Permiso('ventas:ver')
+  @Alcance('dte:leer')
+  guiasPorFacturar(@Query() query: Record<string, string>) {
+    const { emisorId, receptor_id } = validar(esquemaGuiasPorFacturar, query);
+    return this.dtes.guiasPorFacturar(emisorId, receptor_id);
+  }
+
   /** Totales de lo filtrado (las notas de crédito restan), con los mismos parámetros que el listado. */
   @Get('resumen')
+  @Permiso('ventas:ver')
   @Alcance('dte:leer')
   resumen(@Query() query: Record<string, string>) {
     return this.dtes.resumen(validar(esquemaFiltroDtes, query));
@@ -60,6 +75,7 @@ export class DtesController {
 
   /** CSV de lo filtrado, con los mismos parámetros que el listado. */
   @Get('exportar')
+  @Permiso('ventas:ver')
   @Alcance('dte:leer')
   async exportar(
     @Query() query: Record<string, string>,
@@ -78,6 +94,7 @@ export class DtesController {
    * `GET /dtes/{id}`, sin los XML (van por `/xml`).
    */
   @Post()
+  @Permiso('ventas:crear')
   @Alcance('dte:emitir')
   async crear(
     @Body() cuerpo: unknown,
@@ -93,6 +110,7 @@ export class DtesController {
   }
 
   @Get(':id')
+  @Permiso('ventas:ver')
   @Alcance('dte:leer')
   obtener(@Param('id') id: string) {
     return this.dtes.detalle(id);
@@ -104,6 +122,7 @@ export class DtesController {
    * la misma respuesta sin registrar otra edición.
    */
   @Patch(':id')
+  @Permiso('ventas:modificar')
   @Alcance('dte:emitir')
   async editar(
     @Param('id') id: string,
@@ -130,6 +149,7 @@ export class DtesController {
 
   /** Un borrador que no se emitirá: queda marcado y con su historial, no se borra. */
   @Post(':id/descartar')
+  @Permiso('ventas:modificar')
   @Alcance('dte:emitir')
   @HttpCode(200)
   async descartar(@Param('id') id: string, @Body() cuerpo: unknown) {
@@ -139,6 +159,7 @@ export class DtesController {
   }
 
   @Get(':id/eventos')
+  @Permiso('ventas:ver')
   @Alcance('dte:leer')
   eventos(@Param('id') id: string) {
     return this.dtes.eventos(id);
@@ -146,6 +167,7 @@ export class DtesController {
 
   /** Exige `Idempotency-Key`, como `POST /dtes`. */
   @Post(':id/emitir')
+  @Permiso('ventas:sensible')
   @Alcance('dte:emitir')
   async emitir(
     @Param('id') id: string,
@@ -161,6 +183,7 @@ export class DtesController {
   }
 
   @Post(':id/reenviar-sii')
+  @Permiso('ventas:sensible')
   @Alcance('dte:emitir')
   @HttpCode(202)
   async reenviar(@Param('id') id: string) {
@@ -170,6 +193,7 @@ export class DtesController {
 
   /** Encola el envío de XML (sobre del cliente) y PDF al receptor o a `{ para: [...] }`. */
   @Post(':id/enviar-correo')
+  @Permiso('ventas:modificar')
   @Alcance('dte:emitir')
   @HttpCode(202)
   async enviarCorreo(@Param('id') id: string, @Body() cuerpo: unknown) {
@@ -184,6 +208,7 @@ export class DtesController {
    * recodificaría a UTF-8 y la firma dejaría de validar en cualquier texto con tildes o eñes.
    */
   @Get(':id/xml')
+  @Permiso('ventas:ver')
   @Alcance('dte:leer')
   async xml(
     @Param('id') id: string,

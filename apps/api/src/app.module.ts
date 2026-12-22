@@ -24,10 +24,18 @@ import { SaludModule } from './salud/salud.module';
 import { SiiModule } from './sii/sii.module';
 import { SinXmlModule } from './sin-xml/sin-xml.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
+import { InicioModule } from './inicio/inicio.module';
+import { AuditoriaModule } from './auditoria/auditoria.module';
+import { PagosModule } from './pagos/pagos.module';
+import { FlujoModule } from './flujo/flujo.module';
+import { BancosModule } from './bancos/bancos.module';
+import { ContabilidadModule } from './contabilidad/contabilidad.module';
+import { CorreoModule } from './correo/correo.module';
 
 @Module({
   imports: [
     ComunModule,
+    CorreoModule,
     AuthModule,
     SaludModule,
     PuestaEnMarchaModule,
@@ -52,6 +60,12 @@ import { WebhooksModule } from './webhooks/webhooks.module';
     CotizacionesModule,
     OrdenesCompraModule,
     ConectorModule,
+    InicioModule,
+    AuditoriaModule,
+    PagosModule,
+    FlujoModule,
+    BancosModule,
+    ContabilidadModule,
   ],
 })
 export class AppModule {}

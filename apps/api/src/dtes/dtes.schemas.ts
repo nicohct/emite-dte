@@ -102,6 +102,11 @@ export const esquemaDte = z.object({
     .optional(),
   transporte: esquemaTransporte.optional(),
   observaciones: z.string().max(2000).optional(),
+  /**
+   * Sólo en una nota de crédito (61): es por devolución y, al emitirse, las líneas con productos que
+   * llevan inventario vuelven al stock (hasta lo vendido en los documentos citados).
+   */
+  devolucionStock: z.boolean().optional(),
   /** true: crear y emitir en la misma llamada. */
   emitir: z.boolean().default(false),
 });
@@ -130,6 +135,7 @@ export const esquemaEdicion = z
     /** Reemplaza el bloque completo; `null` lo quita. */
     transporte: esquemaTransporte.nullable().optional(),
     observaciones: z.string().max(2000).nullable().optional(),
+    devolucionStock: z.boolean().optional(),
   })
   .strict();
 
@@ -186,3 +192,8 @@ export const esquemaFiltroDtes = z.object({
 });
 
 export type FiltroDtes = z.infer<typeof esquemaFiltroDtes>;
+
+export const esquemaGuiasPorFacturar = z.object({
+  emisorId: z.string().uuid(),
+  receptor_id: z.string().uuid(),
+});

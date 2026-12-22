@@ -17,7 +17,8 @@ emisores 1──n dtes 1──n dte_items
 empresas 1──n empresa_direcciones
 empresas 1──n empresa_contactos
 emisores 1──n dtes_recibidos (fase posterior)
-usuarios 1──n sesiones
+usuarios 1──n sesiones          usuarios n──0..1 roles
+usuarios n──n emisores (usuarios_emisores; sin filas, todos)
 emisores 1──n api_keys
 emisores 1──n webhooks 1──n webhook_entregas
 idempotencia (emisor, credencial, clave)
@@ -280,8 +281,13 @@ El Registro de Compras y Ventas del SII por mes, cuadrado con lo propio, y la de
   y monto).
 
 ### usuarios, roles, api_keys, auditoria
-- `usuarios`: email, hash de contraseña (scrypt), rol (admin, emisor, consulta), activo,
-  `debe_cambiar_clave` (contraseña temporal), `intentos_fallidos`, `bloqueado_hasta`, último acceso.
+- `usuarios`: email, hash de contraseña (scrypt), rol (admin, emisor, consulta), `rol_id`
+  (ADR-033; null = el rol base equivalente a `rol`), activo, `debe_cambiar_clave` (contraseña
+  temporal), `intentos_fallidos`, `bloqueado_hasta`, último acceso.
+- `roles` (ADR-033): nombre, descripción, `todo`, `permisos text[]` («área:acción»). Los base
+  (`clave` administrador, emisor, consulta, vendedor, bodega, contador) los siembra la migración y
+  la API los deja como `ROLES_BASE` al arrancar; no se editan.
+- `usuarios_emisores` (ADR-033): empresas que un usuario puede ver. Sin filas, todas.
 - `sesiones`: `usuario_id, token_hash` (SHA-256 del token de la cookie), creada, último uso,
   `expira_en` (12 h sin uso, máximo 7 días), IP, user agent. Se borran al cerrar sesión, al cambiar
   la contraseña (las demás), al desactivar o restablecer al usuario.
@@ -305,6 +311,51 @@ apenas se crea), `status` y `respuesta` (texto JSON exacto, no `jsonb`, para rep
   reintento envía los mismos bytes), `estado` (`pendiente`, `entregada`, `fallida`), `intentos`,
   `proximo_intento_en` (también hace de arriendo mientras un proceso la entrega), último status,
   error y respuesta (1000 caracteres), `entregada_en`.
+
+### cuentas_tesoreria, pagos, pago_asignaciones
+
+- `cuentas_tesoreria`: caja, bancos u otras, con `saldo_inicial` a `saldo_inicial_fecha`; única por
+  `(emisor_id, nombre)`; se desactiva, no se borra.
+- `pagos`: `sentido` (`cobro` entra, `pago` sale), `fecha`, `monto` en pesos, `medio`, `referencia`,
+  `cuenta_id` y `empresa_id` opcionales; `anulado_en` y `anulado_motivo` en vez de borrar.
+- `pago_asignaciones`: cuánto de un pago va a cada documento, a `dte_id` o a `recibido_id` (un
+  CHECK exige uno de los dos y monto positivo). La suma no supera el monto del pago; lo que queda
+  es un anticipo.
+- `dtes_recibidos.fecha_vencimiento` y `categoria_gasto`; `emisores.pagos_desde`.
+- `emisores.plantilla_recordatorio` (texto del recordatorio de cobro; null: el de la aplicación).
+- `gastos.cuenta_id` (cuenta de tesorería de donde salió, opcional) y `gastos.recurrente`.
+
+### cartolas, movimientos_bancarios
+
+- `cartolas`: archivo importado a una cuenta de tesorería, con su formato, SHA-256 (único por
+  cuenta), periodo, saldos que informa el banco y cuántos movimientos fueron nuevos o repetidos.
+- `movimientos_bancarios`: `fecha`, `glosa`, `documento`, `monto` (abono positivo, cargo negativo),
+  `saldo` informado, `huella` (única por cuenta), `estado` (`pendiente`, `conciliado`, `ignorado`) y,
+  al conciliar, `pago_id` o `gasto_id` y `nota`. Se borran con su cartola.
+
+### traspasos_tesoreria, reglas_conciliacion
+
+- `traspasos_tesoreria`: de `cuenta_origen_id` a `cuenta_destino_id` (CHECK: distintas y monto
+  positivo), por `monto` a `fecha`; entra en el saldo de ambas cuentas.
+- `reglas_conciliacion`: `patron` (glosa normalizada sin números), `sentido` (`abono` o `cargo`),
+  `accion` (`gasto`, `traspaso`, `ignorar`) con su categoría, descripción o cuenta; `usos`.
+- `movimientos_bancarios.traspaso_id` y `creado_al_conciliar` (si la conciliación creó el pago,
+  gasto o traspaso, deshacerla lo anula o lo borra).
+
+### cuentas_tesoreria: conector Fintoc
+
+- `fintoc_account_id`, `fintoc_link_token_cifrado` (BYTEA, cifrado con `MASTER_KEY`) y
+  `fintoc_sincronizado_en`. Vacíos mientras no se conecte; el token no sale en ninguna respuesta.
+### cuentas_contables, cuentas_categorias_gasto, asientos, asiento_lineas
+
+- `cuentas_contables`: `codigo` (único por empresa, niveles separados por punto), `nombre`, `tipo`
+  (activo, pasivo, patrimonio, ingreso, gasto), `imputable`, `sistema` (rol único por empresa que
+  usan las reglas) y `activa`.
+- `cuentas_categorias_gasto`: categoría normalizada → cuenta.
+- `asientos`: `numero` correlativo por empresa (con bloqueo consultivo al numerar), `fecha`,
+  `glosa`, `origen` (venta, compra, cobro, pago, gasto, traspaso, manual) y `origen_id` (único por
+  empresa y origen), `firma` de lo calculado, `anulado_en` y su motivo.
+- `asiento_lineas`: cuenta, `debe` o `haber` (CHECK: no negativos y no ambos), glosa.
 
 ## Máquina de estados del DTE
 

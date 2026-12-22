@@ -1,3 +1,4 @@
+import { limpiarGtin, validarGtin } from '@emite-dte/shared';
 import { z } from 'zod';
 
 const precio = z
@@ -25,6 +26,17 @@ const campos = {
   activo: z.boolean().default(true),
   /** Lleva inventario a costo promedio (sólo bienes). */
   controlaStock: z.boolean().default(false),
+  marca: z.string().trim().max(60).optional(),
+  /** GTIN (EAN-8, UPC-A, EAN-13 o DUN-14) con dígito verificador; va al SII junto al código. */
+  codigoBarras: z
+    .string()
+    .trim()
+    .transform(limpiarGtin)
+    .refine(validarGtin, 'Código de barras inválido: debe ser un EAN-8, UPC, EAN-13 o DUN-14')
+    .optional(),
+  /** Bajo este stock aparece en «Por reponer». */
+  stockMinimo: z.number().nonnegative().lt(1e12).optional(),
+  proveedorPreferidoId: z.string().uuid().optional(),
 };
 
 export const esquemaProducto = z.object({ emisorId: z.string().uuid(), ...campos });
@@ -36,6 +48,12 @@ export const esquemaProductoParcial = z
     ...campos,
     /** `null` quita la categoría. */
     categoria: campos.categoria.nullable(),
+    /** `null` quita el impuesto adicional. */
+    impuestoAdicionalCodigo: campos.impuestoAdicionalCodigo.nullable(),
+    marca: campos.marca.nullable(),
+    codigoBarras: campos.codigoBarras.nullable(),
+    stockMinimo: campos.stockMinimo.nullable(),
+    proveedorPreferidoId: campos.proveedorPreferidoId.nullable(),
     /**
      * Sólo `manual`: adopta como catálogo vigente un producto que vino del historial o de un CSV,
      * que deja de contarse entre los históricos. No se vuelve atrás.
@@ -77,3 +95,8 @@ export const esquemaActivarVarios = z.object({
 });
 
 export type DatosActivarVarios = z.infer<typeof esquemaActivarVarios>;
+
+/** Foto del producto en base64 (JPEG, PNG o WebP, hasta 2 MB). */
+export const esquemaFoto = z.object({
+  imagenBase64: z.string().min(1).max(2_800_000),
+});

@@ -150,3 +150,10 @@ regeneran al abrirlos.
   [procedimientos.md](procedimientos.md), «CAF y folios»).
 - Conector (opcional): `--profile conector` levanta el servicio `conector`, construido desde su
   repositorio clonado junto a esta carpeta, con sus credenciales en `conector.env`.
+
+## Conector opcional con Fintoc
+
+`FINTOC_SECRET_KEY` (vacía por omisión) activa el conector con Fintoc en «Bancos». Va en el `.env`
+de la instalación con la clave secreta de la cuenta que la empresa contrató en Fintoc; sin ella,
+las cartolas se suben a mano. El link token de cada cuenta se guarda cifrado con `MASTER_KEY`, así
+que cambiar `MASTER_KEY` obliga a conectar de nuevo las cuentas.

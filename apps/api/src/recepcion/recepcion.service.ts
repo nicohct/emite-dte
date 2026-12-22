@@ -46,7 +46,8 @@ import {
 } from '@emite-dte/dte-core';
 import { formatearRut, validarRut } from '@emite-dte/shared';
 import { z } from 'zod';
-import { actorActual, emisorAcotado, exigirEmisor, principalActual } from '../auth/contexto';
+import { actorActual, condicionEmisor, exigirEmisor, principalActual } from '../auth/contexto';
+import { auditar } from '../comun/auditoria';
 import { ConfigService, PrismaService } from '../comun/comun.module';
 import { escribirCsv, fechaCsv, numeroCsvSalida } from '../comun/csv';
 import { argsPagina, pagina, type Pagina, type Paginacion } from '../comun/paginacion';
@@ -231,6 +232,8 @@ const SIN_XML = {
   siiConsultadoEn: true,
   proveedorId: true,
   ordenCompraId: true,
+  fechaVencimiento: true,
+  categoriaGasto: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.DteRecibidoSelect;
@@ -590,9 +593,7 @@ export class RecepcionService {
 
   /** Condición de un filtro de la bandeja, compartida por el listado, el resumen y el CSV. */
   private condicion(filtro: FiltroRecibidos): Prisma.DteRecibidoWhereInput {
-    const acotado = emisorAcotado();
-    if (filtro.emisorId) exigirEmisor(filtro.emisorId);
-    const emisorId = filtro.emisorId ?? acotado;
+    const emisorId = condicionEmisor(filtro.emisorId);
     const hoy = new Date(`${fechaChile()}T00:00:00Z`);
     const [desde, hasta] = filtro.periodo
       ? rangoDelMes(filtro.periodo)
@@ -758,10 +759,9 @@ export class RecepcionService {
     emisorId: string | undefined,
     limite = 200,
   ): Promise<{ procesados: number; conError: number; pendientes: number }> {
-    const acotado = emisorAcotado();
-    if (emisorId) exigirEmisor(emisorId);
+    const condicion = condicionEmisor(emisorId);
     const where: Prisma.DteRecibidoWhereInput = {
-      ...((emisorId ?? acotado) ? { emisorId: emisorId ?? acotado! } : {}),
+      ...(condicion ? { emisorId: condicion } : {}),
       lineasEn: null,
     };
     const filas = await this.prisma.cliente.dteRecibido.findMany({
@@ -794,6 +794,40 @@ export class RecepcionService {
     }
     const pendientes = await this.prisma.cliente.dteRecibido.count({ where });
     return { procesados: filas.length, conError, pendientes };
+  }
+
+  /** Vencimiento del pago al proveedor y categoría de gasto. */
+  async vencimiento(
+    id: string,
+    datos: { fechaVencimiento?: string | null; categoriaGasto?: string | null },
+  ): Promise<RecibidoDetalle> {
+    const antes = await this.prisma.cliente.dteRecibido.findUnique({
+      where: { id },
+      select: { id: true, emisorId: true, fechaVencimiento: true, categoriaGasto: true },
+    });
+    if (!antes) throw new NotFoundException(`Documento recibido ${id} no existe`);
+    exigirEmisor(antes.emisorId);
+    await this.prisma.cliente.$transaction(async (tx) => {
+      const despues = await tx.dteRecibido.update({
+        where: { id },
+        data: {
+          ...(datos.fechaVencimiento !== undefined
+            ? {
+                fechaVencimiento: datos.fechaVencimiento
+                  ? new Date(`${datos.fechaVencimiento}T00:00:00Z`)
+                  : null,
+              }
+            : {}),
+          ...(datos.categoriaGasto !== undefined
+            ? { categoriaGasto: datos.categoriaGasto || null }
+            : {}),
+        },
+        select: { fechaVencimiento: true, categoriaGasto: true },
+      });
+      const { id: _id, emisorId: _e, ...previo } = antes;
+      await auditar(tx, 'dtes_recibidos', id, 'actualizar', previo, despues);
+    });
+    return this.obtener(id);
   }
 
   async obtener(id: string): Promise<RecibidoDetalle> {

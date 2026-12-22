@@ -1,13 +1,14 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import type { OrdenCompra, OrdenCompraItem, Prisma } from '@emite-dte/database';
 import { fechaChile } from '@emite-dte/dte-core';
 import { calcularTotalesCompra, TASA_IVA, type ResultadoTotales } from '@emite-dte/shared';
-import { actorActual, exigirEmisor } from '../auth/contexto';
+import { actorActual, concedido, exigirEmisor } from '../auth/contexto';
 import { auditar } from '../comun/auditoria';
 import { ColaService, PrismaService } from '../comun/comun.module';
 import { escribirCsv, fechaCsv } from '../comun/csv';
@@ -16,6 +17,7 @@ import { correosActivos, EmpresasService } from '../empresas/empresas.service';
 import { InventarioService } from '../inventario/inventario.service';
 import { ProductosService, type ItemResuelto } from '../productos/productos.service';
 import type {
+  DatosDesdeRecibido,
   DatosEdicionOrdenCompra,
   DatosEstadoOrdenCompra,
   DatosOrdenCompra,
@@ -712,6 +714,196 @@ export class OrdenesCompraService {
       });
     });
     return this.detalle(id);
+  }
+
+  /**
+   * Orden de compra desde una factura recibida sin orden previa: el proveedor del documento (se
+   * agrega al catálogo si no estaba), una línea por línea del documento con el producto del
+   * catálogo cuyo código o código de barras coincide, confirmada y vinculada con la factura. Con
+   * `recibir`, registra también la recepción de todo (lo que lleva inventario entra al stock al
+   * precio de la factura). Con `simular`, sólo devuelve la propuesta.
+   */
+  async desdeRecibido(datos: DatosDesdeRecibido) {
+    const recibido = await this.prisma.cliente.dteRecibido.findUnique({
+      where: { id: datos.recibidoId },
+      include: { items: { orderBy: { nroLinea: 'asc' } } },
+    });
+    if (!recibido) throw new NotFoundException(`Recibido ${datos.recibidoId} no existe`);
+    exigirEmisor(recibido.emisorId);
+    if (![33, 34].includes(recibido.tipoDte)) {
+      throw new BadRequestException({
+        error: {
+          code: 'TIPO_NO_COMPRA',
+          message: 'Sólo una factura (33) o factura exenta (34) genera una orden de compra',
+        },
+      });
+    }
+    if (recibido.ordenCompraId) {
+      throw new ConflictException({
+        error: {
+          code: 'RECIBIDO_YA_VINCULADO',
+          message: 'El documento ya está vinculado con una orden de compra',
+        },
+      });
+    }
+    if (recibido.estado === 'reclamado') {
+      throw new ConflictException({
+        error: { code: 'RECIBIDO_RECLAMADO', message: 'El documento fue reclamado' },
+      });
+    }
+    if (recibido.items.length === 0) {
+      throw new BadRequestException({
+        error: {
+          code: 'RECIBIDO_SIN_LINEAS',
+          message: 'El documento no tiene sus líneas leídas: complételas en Recibidos',
+        },
+      });
+    }
+    if (datos.recibir && !datos.simular && !concedido('compras:modificar')) {
+      throw new ForbiddenException({
+        error: {
+          code: 'SIN_PERMISO',
+          message: 'Registrar la recepción requiere permiso para modificar compras',
+        },
+      });
+    }
+    const pedidas = new Map((datos.lineas ?? []).map((l) => [l.nroLinea, l]));
+    for (const n of pedidas.keys()) {
+      if (!recibido.items.some((i) => i.nroLinea === n)) {
+        throw new BadRequestException({
+          error: { code: 'LINEA_NO_EXISTE', message: `La línea ${n} no existe en el documento` },
+        });
+      }
+    }
+    // Producto sugerido: el código de la línea es nuestro código o un código de barras del catálogo.
+    const codigos = [...new Set(recibido.items.flatMap((i) => (i.codigo ? [i.codigo] : [])))];
+    const coincidencias = codigos.length
+      ? await this.prisma.cliente.producto.findMany({
+          where: {
+            emisorId: recibido.emisorId,
+            fusionadoEnId: null,
+            OR: [{ codigo: { in: codigos } }, { codigoBarras: { in: codigos } }],
+          },
+          select: { id: true, codigo: true, codigoBarras: true },
+        })
+      : [];
+    const elegidos = [...pedidas.values()].flatMap((l) => (l.productoId ? [l.productoId] : []));
+    const catalogo = await this.prisma.cliente.producto.findMany({
+      where: {
+        emisorId: recibido.emisorId,
+        id: { in: [...new Set([...elegidos, ...coincidencias.map((p) => p.id)])] },
+      },
+      select: { id: true, codigo: true, nombre: true, controlaStock: true },
+    });
+    const porId = new Map(catalogo.map((p) => [p.id, p]));
+    for (const id of elegidos) {
+      if (!porId.has(id)) {
+        throw new BadRequestException({
+          error: {
+            code: 'PRODUCTO_NO_EXISTE',
+            message: `El producto ${id} no está en el catálogo`,
+          },
+        });
+      }
+    }
+    const lineas = recibido.items
+      .filter((i) => !pedidas.get(i.nroLinea)?.omitir)
+      .map((i) => {
+        const pedida = pedidas.get(i.nroLinea);
+        const sugerido = i.codigo
+          ? (coincidencias.find((p) => p.codigo === i.codigo) ??
+            coincidencias.find((p) => p.codigoBarras === i.codigo))
+          : undefined;
+        const productoId =
+          pedida && pedida.productoId !== undefined ? pedida.productoId : (sugerido?.id ?? null);
+        const cantidad = i.cantidad !== null && Number(i.cantidad) > 0 ? Number(i.cantidad) : 1;
+        const conPrecio = i.precioUnitario !== null && i.descuentoMonto === null;
+        return {
+          nroLinea: i.nroLinea,
+          codigo: i.codigo,
+          nombre: i.nombre,
+          cantidad,
+          unidad: i.unidad ? i.unidad.slice(0, 4) : null,
+          // Sin precio unitario, o con un descuento en pesos, el precio es el monto de la línea
+          // repartido: así la orden suma lo mismo que la factura.
+          precioUnitario: conPrecio ? Number(i.precioUnitario) : Number(i.monto) / cantidad,
+          descuentoPorcentaje: conPrecio && i.descuentoPct !== null ? Number(i.descuentoPct) : null,
+          exento: i.exento,
+          productoId,
+          producto: productoId ? (porId.get(productoId) ?? null) : null,
+        };
+      });
+    if (lineas.length === 0) {
+      throw new BadRequestException({
+        error: { code: 'SIN_LINEAS', message: 'Quedó sin líneas: deje al menos una' },
+      });
+    }
+    const proveedorExistente = recibido.proveedorId
+      ? { id: recibido.proveedorId }
+      : await this.prisma.cliente.empresa.findFirst({
+          where: { emisorId: recibido.emisorId, rut: recibido.rutEmisor },
+          select: { id: true },
+        });
+    if (datos.simular) {
+      return {
+        simulado: true as const,
+        proveedor: {
+          id: proveedorExistente?.id ?? null,
+          rut: recibido.rutEmisor,
+          razonSocial: recibido.razonSocialEmisor,
+        },
+        fecha: recibido.fechaEmision,
+        montoTotal: Number(recibido.montoTotal),
+        lineas,
+      };
+    }
+    let proveedorId = proveedorExistente?.id;
+    if (!proveedorId) {
+      proveedorId = await this.prisma.cliente.$transaction(async (tx) => {
+        const creada = await tx.empresa.create({
+          data: {
+            emisorId: recibido.emisorId,
+            rut: recibido.rutEmisor,
+            razonSocial: recibido.razonSocialEmisor.slice(0, 100),
+            esCliente: false,
+            esProveedor: true,
+          },
+        });
+        await tx.dteRecibido.update({
+          where: { id: recibido.id },
+          data: { proveedorId: creada.id },
+        });
+        await auditar(tx, 'empresas', creada.id, 'crear', null, creada);
+        return creada.id;
+      });
+    }
+    const fechaFactura = recibido.fechaEmision.toISOString().slice(0, 10);
+    const creada = await this.crear({
+      emisorId: recibido.emisorId,
+      proveedorId,
+      fechaEmision: fechaFactura,
+      moneda: 'CLP',
+      items: lineas.map((l) => ({
+        ...(l.productoId ? { productoId: l.productoId } : {}),
+        ...(l.codigo ? { codigo: l.codigo.slice(0, 35) } : {}),
+        nombre: l.nombre,
+        cantidad: l.cantidad,
+        ...(l.unidad ? { unidad: l.unidad } : {}),
+        precioUnitario: l.precioUnitario,
+        ...(l.descuentoPorcentaje !== null ? { descuentoPorcentaje: l.descuentoPorcentaje } : {}),
+        exento: l.exento,
+      })),
+      observaciones: `Creada desde la factura N° ${recibido.folio} de ${recibido.razonSocialEmisor}`,
+    });
+    await this.cambiarEstado(creada.id, { estado: 'confirmada' });
+    await this.vincularRecibido(creada.id, recibido.id);
+    if (datos.recibir) {
+      return this.recibir(creada.id, {
+        fecha: datos.fecha ?? fechaFactura,
+        nota: `Factura N° ${recibido.folio}`,
+      });
+    }
+    return this.detalle(creada.id);
   }
 
   async desvincularRecibido(id: string, recibidoId: string) {

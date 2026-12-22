@@ -13,6 +13,7 @@ import type {
   PlantillaConfig,
   PlantillasEmisor,
 } from '../tipos';
+import { useConfirmar } from '../ui/confirmacion';
 
 /** Ancho de una hoja carta u oficio (8,5 in) y alto de cada una, en px CSS (96 por pulgada). */
 const HOJA = { ancho: 816, alto: { carta: 1056, oficio: 1248 } } as const;
@@ -80,8 +81,9 @@ const CONTORNOS: Record<BordePlantilla, string> = {
  * líneas de detalle caben en una hoja (el SII exige que el documento quepa en una).
  */
 export function Plantillas() {
+  const confirmar = useConfirmar();
   const { emisor } = useEmisor();
-  const admin = useSesion().puede('admin');
+  const admin = useSesion().tiene('configuracion:modificar');
   const lista = useCarga(
     () => get<PlantillasEmisor>(`/emisores/${emisor.id}/plantillas`),
     [emisor.id],
@@ -111,7 +113,14 @@ export function Plantillas() {
   ];
 
   const eliminar = async () => {
-    if (!window.confirm(`¿Eliminar la plantilla «${elegida.nombre}»?`)) return;
+    if (
+      !(await confirmar({
+        titulo: `¿Eliminar la plantilla «${elegida.nombre}»?`,
+        confirmar: 'Eliminar',
+        peligro: true,
+      }))
+    )
+      return;
     setError(null);
     try {
       await api('DELETE', `/plantillas/${elegida.id}`);

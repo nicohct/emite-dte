@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { mensajeDeError } from './api';
+import type { Permiso } from '@emite-dte/shared';
 import type { Emisor, Yo } from './tipos';
 
 export interface Carga<T> {
@@ -76,6 +77,8 @@ export interface ContextoSesion {
   puede: (
     alcance: 'admin' | 'dte:leer' | 'dte:emitir' | 'catalogo:leer' | 'catalogo:escribir',
   ) => boolean;
+  /** true si su rol tiene alguno de los permisos «área:acción» (ADR-033). */
+  tiene: (...permisos: Permiso[]) => boolean;
   cerrarSesion: () => void;
 }
 

@@ -2,7 +2,7 @@ import type { PrismaClient } from '@emite-dte/database';
 import { raizXml } from '@emite-dte/dte-core';
 import { ImapFlow } from 'imapflow';
 import { simpleParser, type Attachment } from 'mailparser';
-import type { Transporter } from 'nodemailer';
+import type { ObtenerSalida } from '../correo/salida';
 import { correspondeAcuse, direccionRespuesta } from './recepcion.core';
 import type { RecepcionService } from './recepcion.service';
 
@@ -53,7 +53,8 @@ export class LectorCasilla {
     private readonly prisma: PrismaClient,
     private readonly recepcion: RecepcionService,
     private readonly config: ConfigCasilla,
-    private readonly smtp: { transporter?: Transporter; from?: string },
+    /** Correo de salida vigente (app o .env), para los acuses de recibo. */
+    private readonly salida: ObtenerSalida,
   ) {}
 
   private get clave(): string {
@@ -208,8 +209,9 @@ export class LectorCasilla {
       if (r.error) resultado.documentos.conError += 1;
 
       // Acuse sólo si hay a quién, a tiempo y sin respondernos a nosotros mismos.
-      const propio = this.smtp.from?.toLowerCase();
-      if (!this.smtp.transporter || !propio) continue;
+      const smtp = await this.salida.actual();
+      const propio = smtp.from?.toLowerCase();
+      if (!smtp.transporter || !propio) continue;
       if (!correspondeAcuse(recibidoEn, ahora)) continue;
       const nombre = (adjunto.filename ?? 'EnvioDTE.xml').slice(0, 80);
       const acuse = await this.recepcion.acuseDe(r, nombre);
@@ -222,8 +224,8 @@ export class LectorCasilla {
         continue;
       }
       try {
-        await this.smtp.transporter.sendMail({
-          from: this.smtp.from,
+        await smtp.transporter.sendMail({
+          from: smtp.from,
           to: respuestaA,
           subject: `Acuse de recibo: ${nombre}`,
           text: `Se adjunta el acuse de recibo (RespuestaDTE) del envío ${nombre}.`,

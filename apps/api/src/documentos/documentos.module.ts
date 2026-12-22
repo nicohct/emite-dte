@@ -12,7 +12,7 @@ import {
   Query,
   StreamableFile,
 } from '@nestjs/common';
-import { Alcance } from '../auth/decoradores';
+import { Alcance, Permiso } from '../auth/decoradores';
 import { exigirEmisor } from '../auth/contexto';
 import { PrismaService } from '../comun/comun.module';
 import { validar } from '../comun/validacion';
@@ -44,6 +44,7 @@ export class DocumentosDteController {
 
   /** HTML de la representación impresa (útil para revisar la plantilla). `?copia=cedible`. */
   @Get('html')
+  @Permiso('ventas:ver')
   @Alcance('dte:leer')
   @Header('Content-Type', 'text/html; charset=utf-8')
   // Sin «no-transform», Cloudflare reemplaza los correos del HTML por «[email protected]».
@@ -58,6 +59,7 @@ export class DocumentosDteController {
    * `?copia=ambas` entrega el original seguido de la copia cedible, para imprimir de una vez.
    */
   @Get('pdf')
+  @Permiso('ventas:ver')
   @Alcance('dte:leer')
   async pdf(
     @Param('id') id: string,
@@ -73,6 +75,7 @@ export class DocumentosDteController {
    * navegador lo propone al guardar, en vez del identificador.
    */
   @Get('pdf/:nombre')
+  @Permiso('ventas:ver')
   @Alcance('dte:leer')
   // La ruta termina en «.pdf»: sin esto un CDN la trataría como archivo estático y la guardaría.
   @Header('Cache-Control', 'private, no-store')
@@ -114,6 +117,7 @@ export class PlantillaController {
   ) {}
 
   @Get()
+  @Permiso('configuracion:ver')
   @Alcance('dte:leer')
   async obtener(@Param('emisorId') emisorId: string) {
     return (await this.plantillas.predeterminada(emisorId)).config;
@@ -121,6 +125,7 @@ export class PlantillaController {
 
   /** Reemplaza la configuración de la plantilla predeterminada. */
   @Patch()
+  @Permiso('configuracion:modificar')
   async guardar(@Param('emisorId') emisorId: string, @Body() cuerpo: unknown) {
     const config = validar(esquemaPlantillaConfig, cuerpo);
     const p = await this.plantillas.predeterminada(emisorId);
@@ -129,6 +134,7 @@ export class PlantillaController {
 
   /** Vista previa HTML con el último documento del emisor (o un ejemplo). Acepta la config en el query `config` (JSON) para probar sin guardar. */
   @Get('vista-previa')
+  @Permiso('configuracion:ver')
   @Alcance('dte:leer')
   @Header('Content-Type', 'text/html; charset=utf-8')
   // Sin «no-transform», Cloudflare reemplaza los correos del HTML por «[email protected]».
@@ -147,6 +153,7 @@ export class PlantillaController {
 
   /** Igual que GET, con la configuración en el cuerpo (un logo en data URL no cabe en la URL). */
   @Post('vista-previa')
+  @Permiso('configuracion:ver')
   @Alcance('dte:leer')
   @HttpCode(200)
   @Header('Content-Type', 'text/html; charset=utf-8')
@@ -162,6 +169,7 @@ export class PlantillaController {
   }
 
   @Post('vista-previa.pdf')
+  @Permiso('configuracion:ver')
   @Alcance('dte:leer')
   @HttpCode(200)
   async vistaPreviaPdfPost(
@@ -179,6 +187,7 @@ export class PlantillaController {
   }
 
   @Get('vista-previa.pdf')
+  @Permiso('configuracion:ver')
   @Alcance('dte:leer')
   async vistaPreviaPdf(
     @Param('emisorId') emisorId: string,

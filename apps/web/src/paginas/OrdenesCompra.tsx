@@ -1,3 +1,4 @@
+import { ClipboardList, Download, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { get } from '../api';
@@ -10,6 +11,12 @@ import type {
   PaginaOrdenesCompra,
   ProveedorSnapshot,
 } from '../tipos';
+import { Boton } from '../ui/boton';
+import { CabeceraPagina } from '../ui/cabecera';
+import { Entrada } from '../ui/campo';
+import { Insignia, tonoDeClase } from '../ui/insignia';
+import { TablaDatos, type ColumnaTabla } from '../ui/tabla-datos';
+import { EstadoVacio } from '../ui/vacio';
 
 type Orden = 'fecha' | 'numero' | 'total' | 'proveedor' | 'entrega';
 
@@ -27,7 +34,7 @@ const MONEDAS = ['CLP', 'USD', 'EUR', 'CNY'];
 
 export function EstadoOc({ estado }: { estado: EstadoOrdenCompra }) {
   const e = ESTADOS_ORDEN_COMPRA[estado] ?? { texto: estado, clase: 'gris' };
-  return <span className={`insignia ${e.clase}`}>{e.texto}</span>;
+  return <Insignia tono={tonoDeClase(e.clase)}>{e.texto}</Insignia>;
 }
 
 /** RUT con puntos o, en un proveedor extranjero, su identificación tributaria. */
@@ -37,7 +44,7 @@ export function idProveedor(p: Pick<ProveedorSnapshot, 'rut' | 'idExtranjero'>):
 
 export function OrdenesCompra() {
   const { emisor } = useEmisor();
-  const emite = useSesion().puede('dte:emitir');
+  const emite = useSesion().tiene('compras:crear');
   const navegar = useNavigate();
   const [params, setParams] = useSearchParams();
   const filtro = (k: string) => params.get(k) ?? '';
@@ -78,7 +85,7 @@ export function OrdenesCompra() {
     setCursor(p.next_cursor);
   };
 
-  const ordenarPor = (columna: Orden) => {
+  const ordenarPor = (columna: string) => {
     const n = new URLSearchParams(params);
     if (orden === columna) n.set('direccion', direccion === 'asc' ? 'desc' : 'asc');
     else {
@@ -87,158 +94,178 @@ export function OrdenesCompra() {
     }
     setParams(n, { replace: true });
   };
-  const flecha = (c: Orden) => (orden === c ? (direccion === 'asc' ? ' ▲' : ' ▼') : '');
+
+  const columnas: ColumnaTabla<OrdenCompraListado>[] = [
+    {
+      clave: 'numero',
+      titulo: 'N°',
+      orden: 'numero',
+      numero: true,
+      fija: true,
+      celda: (o) => o.numero,
+    },
+    { clave: 'fecha', titulo: 'Fecha', orden: 'fecha', celda: (o) => fecha(o.fechaEmision) },
+    {
+      clave: 'proveedor',
+      titulo: 'Proveedor',
+      orden: 'proveedor',
+      principal: true,
+      celda: (o) => (
+        <div className="grid">
+          <span>{o.proveedorSnapshot.razonSocial}</span>
+          <span className="text-xs text-muted-foreground">{idProveedor(o.proveedorSnapshot)}</span>
+        </div>
+      ),
+    },
+    {
+      clave: 'total',
+      titulo: 'Total',
+      orden: 'total',
+      numero: true,
+      celda: (o) => monto(o.montoTotal, o.moneda),
+    },
+    {
+      clave: 'entrega',
+      titulo: 'Entrega',
+      orden: 'entrega',
+      celda: (o) => (o.fechaEntrega ? fecha(o.fechaEntrega) : ''),
+    },
+    { clave: 'estado', titulo: 'Estado', fija: true, celda: (o) => <EstadoOc estado={o.estado} /> },
+    {
+      clave: 'recibido',
+      titulo: 'Recibido',
+      numero: true,
+      celda: (o) => (o.avanceRecepcion > 0 ? `${Math.round(o.avanceRecepcion * 100)} %` : ''),
+    },
+    { clave: 'facturas', titulo: 'Fact.', numero: true, celda: (o) => o.facturas || '' },
+  ];
+  const claseSelect = 'h-9 rounded-md border border-input bg-background px-2 text-sm';
 
   return (
-    <div className="pila ancha">
-      <div className="titulo">
-        <h1>Órdenes de compra</h1>
-        <div className="acciones">
-          <a
-            className="boton"
-            href={`/api/v1/ordenes-compra/exportar?${consulta}`}
-            download="ordenes-compra.csv"
-          >
-            Exportar CSV
-          </a>
-          {emite && (
-            <Link to="/ordenes-compra/nueva" className="boton primario">
-              + Nueva orden
-            </Link>
-          )}
-        </div>
-      </div>
-      <p className="tenue">
-        Pedidos a proveedores, nacionales o del extranjero: se envían en PDF, se registra lo que
-        llega y se vinculan con la factura del proveedor en Recibidos (sola, si la factura cita la
-        orden con la referencia 801).
-      </p>
-      <div className="filtros">
-        <input
-          type="search"
-          placeholder="Número, proveedor o RUT…"
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
-            poner('q', e.target.value);
-          }}
-        />
-        <select
-          value={filtro('estado')}
-          onChange={(e) => poner('estado', e.target.value)}
-          aria-label="Estado"
-        >
-          {Object.entries(GRUPOS).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v.texto}
-            </option>
-          ))}
-        </select>
-        <select
-          value={filtro('moneda')}
-          onChange={(e) => poner('moneda', e.target.value)}
-          aria-label="Moneda"
-        >
-          <option value="">Todas las monedas</option>
-          {MONEDAS.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
-        <label>
-          Desde{' '}
-          <input
-            type="date"
-            value={filtro('desde')}
-            onChange={(e) => poner('desde', e.target.value)}
-          />
-        </label>
-        <label>
-          Hasta{' '}
-          <input
-            type="date"
-            value={filtro('hasta')}
-            onChange={(e) => poner('hasta', e.target.value)}
-          />
-        </label>
-      </div>
+    <div className="ui mx-auto grid w-full gap-4">
+      <CabeceraPagina
+        titulo="Órdenes de compra"
+        descripcion="Pedidos a proveedores, nacionales o del extranjero: se envían en PDF, se registra lo que llega y se vinculan con la factura del proveedor en Recibidos (sola, si la factura cita la orden con la referencia 801)."
+        acciones={
+          <>
+            <Boton asChild>
+              <a href={`/api/v1/ordenes-compra/exportar?${consulta}`} download="ordenes-compra.csv">
+                <Download aria-hidden />
+                Exportar CSV
+              </a>
+            </Boton>
+            {emite && (
+              <Boton asChild variante="primario">
+                <Link to="/ordenes-compra/nueva">
+                  <Plus aria-hidden />
+                  Nueva orden
+                </Link>
+              </Boton>
+            )}
+          </>
+        }
+      />
       {lista.datos && lista.datos.totales.length > 0 && (
-        <div className="barra-totales">
+        <div className="flex flex-wrap gap-x-6 gap-y-1 rounded-lg border bg-card px-4 py-2 text-sm">
           {lista.datos.totales.map((t) => (
             <span key={t.moneda}>
               <strong>{numero(t.cantidad)}</strong> en {t.moneda} · Total{' '}
               <strong>{monto(t.total, t.moneda)}</strong>
-              {t.iva > 0 && <span className="tenue"> (IVA {monto(t.iva, t.moneda)})</span>}
+              {t.iva > 0 && (
+                <span className="text-muted-foreground"> (IVA {monto(t.iva, t.moneda)})</span>
+              )}
             </span>
           ))}
         </div>
       )}
       <Aviso>{lista.error}</Aviso>
       {lista.cargando && !lista.datos && <Cargando />}
-      <div className="tabla-desplazable">
-        <table>
-          <thead>
-            <tr>
-              <th className="num ordenable" onClick={() => ordenarPor('numero')}>
-                N°{flecha('numero')}
-              </th>
-              <th className="ordenable" onClick={() => ordenarPor('fecha')}>
-                Fecha{flecha('fecha')}
-              </th>
-              <th className="ordenable" onClick={() => ordenarPor('proveedor')}>
-                Proveedor{flecha('proveedor')}
-              </th>
-              <th className="num ordenable" onClick={() => ordenarPor('total')}>
-                Total{flecha('total')}
-              </th>
-              <th className="ordenable" onClick={() => ordenarPor('entrega')}>
-                Entrega{flecha('entrega')}
-              </th>
-              <th>Estado</th>
-              <th className="num" title="Lo recibido de lo pedido">
-                Recibido
-              </th>
-              <th className="num" title="Facturas del proveedor vinculadas">
-                Fact.
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {filas.map((o) => (
-              <tr
-                key={o.id}
-                className="clicable"
-                onClick={() => navegar(`/ordenes-compra/${o.id}`)}
-              >
-                <td className="num">{o.numero}</td>
-                <td>{fecha(o.fechaEmision)}</td>
-                <td>
-                  {o.proveedorSnapshot.razonSocial}
-                  <div className="tenue">{idProveedor(o.proveedorSnapshot)}</div>
-                </td>
-                <td className="num">{monto(o.montoTotal, o.moneda)}</td>
-                <td className="tenue">{o.fechaEntrega ? fecha(o.fechaEntrega) : ''}</td>
-                <td>
-                  <EstadoOc estado={o.estado} />
-                </td>
-                <td className="num tenue">
-                  {o.avanceRecepcion > 0 ? `${Math.round(o.avanceRecepcion * 100)} %` : ''}
-                </td>
-                <td className="num">{o.facturas || ''}</td>
-              </tr>
-            ))}
-            {lista.datos && filas.length === 0 && (
-              <tr>
-                <td colSpan={8} className="tenue">
-                  Sin órdenes de compra{q ? ' que coincidan' : ''}.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-      {cursor && <button onClick={() => void cargarMas()}>Cargar más</button>}
+      <TablaDatos
+        clave="ordenes-compra"
+        columnas={columnas}
+        filas={filas}
+        idDe={(o) => o.id}
+        etiquetaDe={(o) => `orden de compra ${o.numero}`}
+        orden={orden}
+        direccion={direccion as 'asc' | 'desc'}
+        alOrdenar={ordenarPor}
+        alAbrirFila={(o) => navegar(`/ordenes-compra/${o.id}`)}
+        cargando={lista.cargando}
+        filtros={
+          <>
+            <Entrada
+              type="search"
+              className="max-w-xs"
+              aria-label="Buscar"
+              placeholder="Número, proveedor o RUT…"
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value);
+                poner('q', e.target.value);
+              }}
+            />
+            <select
+              aria-label="Estado"
+              className={claseSelect}
+              value={filtro('estado')}
+              onChange={(e) => poner('estado', e.target.value)}
+            >
+              {Object.entries(GRUPOS).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v.texto}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Moneda"
+              className={claseSelect}
+              value={filtro('moneda')}
+              onChange={(e) => poner('moneda', e.target.value)}
+            >
+              <option value="">Todas las monedas</option>
+              {MONEDAS.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+            <label className="flex items-center gap-2 text-sm">
+              Desde
+              <Entrada
+                type="date"
+                className="w-auto"
+                value={filtro('desde')}
+                onChange={(e) => poner('desde', e.target.value)}
+              />
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              Hasta
+              <Entrada
+                type="date"
+                className="w-auto"
+                value={filtro('hasta')}
+                onChange={(e) => poner('hasta', e.target.value)}
+              />
+            </label>
+          </>
+        }
+        vacio={
+          lista.datos && (
+            <EstadoVacio
+              icono={ClipboardList}
+              titulo={q ? 'Sin órdenes que coincidan' : 'Aún no hay órdenes de compra'}
+              descripcion={q ? 'Pruebe con otro número, proveedor o RUT.' : undefined}
+            />
+          )
+        }
+        pie={
+          cursor && (
+            <Boton className="justify-self-start" onClick={() => void cargarMas()}>
+              Cargar más
+            </Boton>
+          )
+        }
+      />
     </div>
   );
 }

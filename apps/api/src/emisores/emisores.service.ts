@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import type { Certificado, Emisor } from '@emite-dte/database';
 import { cargarCertificado, unidadSiiDeComuna, type CertificadoCargado } from '@emite-dte/dte-core';
-import { emisorAcotado, exigirEmisor } from '../auth/contexto';
+import { emisoresPermitidos, exigirEmisor } from '../auth/contexto';
 import { auditar } from '../comun/auditoria';
 import { CifradorService, PrismaService } from '../comun/comun.module';
 import { cargarConfig } from '../config';
@@ -29,9 +29,9 @@ export class EmisoresService {
   ) {}
 
   listar(): Promise<Emisor[]> {
-    const acotado = emisorAcotado();
+    const permitidos = emisoresPermitidos();
     return this.prisma.cliente.emisor.findMany({
-      where: acotado ? { id: acotado } : undefined,
+      where: permitidos ? { id: { in: [...permitidos] } } : undefined,
       orderBy: { createdAt: 'asc' },
     });
   }

@@ -15,6 +15,7 @@ import type {
   Recibido,
 } from '../tipos';
 import { EstadoOc } from './OrdenesCompra';
+import { useConfirmar } from '../ui/confirmacion';
 
 const METODOS: Record<MetodoProrrateo, string> = {
   fob: 'Por valor FOB',
@@ -45,7 +46,7 @@ function EstadoImportacion({ estado }: { estado: 'abierta' | 'cerrada' }) {
 
 export function Importaciones() {
   const { emisor } = useEmisor();
-  const emite = useSesion().puede('dte:emitir');
+  const emite = useSesion().tiene('compras:modificar');
   const navegar = useNavigate();
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState(params.get('q') ?? '');
@@ -77,6 +78,17 @@ export function Importaciones() {
       <div className="titulo">
         <h1>Importaciones</h1>
         <div className="acciones">
+          <a
+            className="boton"
+            href={
+              `/api/v1/importaciones/exportar?emisorId=${emisor.id}` +
+              (estado ? `&estado=${estado}` : '') +
+              (diferido ? `&q=${encodeURIComponent(diferido)}` : '')
+            }
+            download="importaciones.csv"
+          >
+            Exportar CSV
+          </a>
           {emite && (
             <button className="primario" onClick={() => void nueva()}>
               + Nueva importación
@@ -159,8 +171,11 @@ export function Importaciones() {
 }
 
 export function ImportacionDetalle() {
+  const confirmar = useConfirmar();
   const { id } = useParams<{ id: string }>();
-  const emite = useSesion().puede('dte:emitir');
+  const emite = useSesion().tiene('compras:modificar');
+  // Cerrar el costeo es «compras:sensible» (la API lo rechaza sin él).
+  const cierra = useSesion().tiene('compras:sensible');
   const navegar = useNavigate();
   const carga = useCarga(() => get<Importacion>(`/importaciones/${id}`), [id]);
   const [datos, setDatos] = useState<Importacion | null>(null);
@@ -203,8 +218,16 @@ export function ImportacionDetalle() {
               <>
                 <button
                   disabled={ocupado}
-                  onClick={() => {
-                    if (!confirm('¿Borrar la carpeta? Sus órdenes quedan libres.')) return;
+                  onClick={async () => {
+                    if (
+                      !(await confirmar({
+                        titulo: '¿Borrar la carpeta de importación?',
+                        descripcion: 'Sus órdenes de compra quedan libres.',
+                        confirmar: 'Borrar',
+                        peligro: true,
+                      }))
+                    )
+                      return;
                     void accion(async () => {
                       await api('DELETE', `/importaciones/${imp.id}`);
                       navegar('/importaciones');
@@ -213,28 +236,38 @@ export function ImportacionDetalle() {
                 >
                   Borrar
                 </button>
-                <button
-                  className="primario"
-                  disabled={ocupado || !imp.costeo || !!imp.errorCosteo}
-                  title={imp.errorCosteo?.message}
-                  onClick={() => {
-                    if (
-                      !confirm(
-                        'Cerrar el costeo carga el costo final al inventario. ¿Seguir? (se puede reabrir)',
+                {cierra && (
+                  <button
+                    className="primario"
+                    disabled={ocupado || !imp.costeo || !!imp.errorCosteo}
+                    title={imp.errorCosteo?.message}
+                    onClick={async () => {
+                      if (
+                        !(await confirmar({
+                          titulo: '¿Cerrar el costeo?',
+                          descripcion: 'Carga el costo final al inventario. Se puede reabrir.',
+                          confirmar: 'Cerrar costeo',
+                        }))
                       )
-                    )
-                      return;
-                    void accion(() => post<Importacion>(`/importaciones/${imp.id}/cerrar`));
-                  }}
-                >
-                  Cerrar costeo
-                </button>
+                        return;
+                      void accion(() => post<Importacion>(`/importaciones/${imp.id}/cerrar`));
+                    }}
+                  >
+                    Cerrar costeo
+                  </button>
+                )}
               </>
             ) : (
               <button
                 disabled={ocupado}
-                onClick={() => {
-                  if (!confirm('Reabrir revierte los ajustes de costo del inventario. ¿Seguir?'))
+                onClick={async () => {
+                  if (
+                    !(await confirmar({
+                      titulo: '¿Reabrir el costeo?',
+                      descripcion: 'Revierte los ajustes de costo del inventario.',
+                      confirmar: 'Reabrir',
+                    }))
+                  )
                     return;
                   void accion(() => post<Importacion>(`/importaciones/${imp.id}/reabrir`));
                 }}

@@ -31,6 +31,8 @@ export interface ItemDte {
   nombre: string;
   descripcion?: string;
   codigo?: string;
+  /** GTIN del producto (ya validado): va como segundo CdgItem, con su tipo (EAN13, EAN8…). */
+  codigoBarras?: string;
   cantidad: number;
   unidad?: string;
   /** Precio unitario; puede tener decimales, el monto de la línea se redondea a pesos. */

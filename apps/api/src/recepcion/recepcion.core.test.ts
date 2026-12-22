@@ -29,6 +29,17 @@ describe('plazo de reclamo', () => {
   });
 });
 
+describe('direccionRespuesta con remitentes enormes', () => {
+  it('responde rápido aunque el remitente traiga decenas de KB (sin retroceso cuadrático)', () => {
+    const inicio = Date.now();
+    expect(direccionRespuesta(undefined, `${'a@'.repeat(40_000)} <dte@ejemplo.cl>`)).toBe(
+      'dte@ejemplo.cl',
+    );
+    expect(direccionRespuesta(undefined, 'a'.repeat(80_000) + '@')).toBeNull();
+    expect(Date.now() - inicio).toBeLessThan(200);
+  });
+});
+
 describe('direccionRespuesta', () => {
   it('prefiere Reply-To y acepta sólo una dirección simple', () => {
     expect(direccionRespuesta('Dte <DTE@Proveedor.example>', 'otro@x.example')).toBe(

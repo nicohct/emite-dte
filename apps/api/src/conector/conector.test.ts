@@ -11,6 +11,7 @@ import { conContexto, type Principal } from '../auth/contexto';
 import { ConfigService } from '../comun/config.service';
 import { cargarConfig } from '../config';
 import { ConectorController, reescribirUbicacion } from './conector.controller';
+import { concesionDeUsuario } from '../auth/permisos';
 
 // vitest (esbuild) no emite los tipos de los constructores: se declaran para la inyección de Nest.
 Reflect.defineMetadata('design:paramtypes', [ConfigService], ConectorController);
@@ -29,6 +30,8 @@ function usuario(rol: 'admin' | 'emisor'): Principal {
     rol,
     sesionId: 's1',
     debeCambiarClave: false,
+    concesion: concesionDeUsuario(rol, null),
+    emisores: null,
   };
 }
 

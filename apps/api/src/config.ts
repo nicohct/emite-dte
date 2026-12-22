@@ -20,6 +20,12 @@ const esquema = z.object({
   GOTENBERG_URL: z.string().url().default('http://localhost:3005'),
   FILES_DIR: z.string().default('./archivos'),
   WEB_DIST: z.string().optional(),
+  /**
+   * Conector opcional con Fintoc: la clave secreta de la cuenta que cada
+   * instalación contrata con Fintoc. Sin ella el conector queda apagado y las cartolas se suben a
+   * mano.
+   */
+  FINTOC_SECRET_KEY: vacioComoAusente(z.string().optional()),
   /** Correo de salida (DTE a los receptores). Sin SMTP_HOST el envío se omite y queda registrado. */
   SMTP_HOST: vacioComoAusente(z.string().optional()),
   SMTP_PORT: z.coerce.number().int().positive().default(587),

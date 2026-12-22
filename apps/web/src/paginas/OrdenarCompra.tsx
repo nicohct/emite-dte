@@ -116,7 +116,7 @@ function calcular(form: FormOrden, proveedor: Empresa | null) {
 
 export function OrdenarCompra() {
   const { emisor } = useEmisor();
-  const creaEmpresas = useSesion().puede('catalogo:escribir');
+  const creaEmpresas = useSesion().tiene('compras:crear');
   const navegar = useNavigate();
   const { id: editarId } = useParams();
   const [form, setForm] = useState<FormOrden>(formInicial);

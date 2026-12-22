@@ -12,6 +12,7 @@ import {
   type TrabajoEnviarCorreo,
   type TrabajoEnviarCotizacion,
   type TrabajoEnviarOrdenCompra,
+  type TrabajoEnviarMensaje,
   type TrabajoEnviarSii,
   type TrabajoGenerarPdf,
 } from '../comun/cola';
@@ -20,6 +21,7 @@ import type { DocumentosService } from '../documentos/documentos.service';
 import { entregar, entregasAtrasadas, type Notificador } from '../webhooks/webhooks.core';
 import { purgarIdempotencia } from '../dtes/idempotencia';
 import { avisarVencimientos } from '../folios/vencimientos';
+import { vencerCotizaciones } from '../cotizaciones/vencimiento';
 import type { EnviosService } from './envios.service';
 import { accionesBarrido, avisarPendientes, listarPendientes } from './pendientes';
 
@@ -128,6 +130,20 @@ export async function registrarTrabajos(
     },
   );
 
+  await boss.work<TrabajoEnviarMensaje>(COLAS.ENVIAR_MENSAJE, { batchSize: 1 }, async (jobs) => {
+    for (const job of jobs) {
+      log('info', 'enviar_mensaje', { origen: job.data.origen, jobId: job.id });
+      const resultado = await correo.enviarMensaje(job.data);
+      log('info', resultado.enviado ? 'mensaje enviado' : 'mensaje omitido', {
+        origen: job.data.origen,
+        empresaId: job.data.empresaId,
+        ...(resultado.enviado
+          ? { destinatarios: resultado.para.length }
+          : { motivo: resultado.motivo }),
+      });
+    }
+  });
+
   await boss.work<TrabajoEntregarWebhook>(
     COLAS.ENTREGAR_WEBHOOK,
     // A diferencia del SII, los destinos son independientes: se entregan en paralelo para que un
@@ -156,8 +172,8 @@ export async function registrarTrabajos(
 }
 
 /**
- * Barrido periódico del worker: vuelve a encolar entregas de webhooks cuyo trabajo se perdió y
- * borra las claves de idempotencia vencidas.
+ * Barrido periódico del worker: vuelve a encolar entregas de webhooks cuyo trabajo se perdió,
+ * borra las claves de idempotencia vencidas y vence las cotizaciones enviadas fuera de plazo.
  */
 export async function barrer(boss: PgBoss, prisma: PrismaClient): Promise<void> {
   for (const entregaId of await entregasAtrasadas(prisma)) {
@@ -165,6 +181,8 @@ export async function barrer(boss: PgBoss, prisma: PrismaClient): Promise<void> 
   }
   const purgadas = await purgarIdempotencia(prisma);
   if (purgadas > 0) log('info', 'claves de idempotencia vencidas borradas', { purgadas });
+  const vencidas = await vencerCotizaciones(prisma);
+  if (vencidas > 0) log('info', 'cotizaciones vencidas por fecha', { vencidas });
 }
 
 /**

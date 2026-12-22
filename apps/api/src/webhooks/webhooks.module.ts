@@ -14,13 +14,14 @@ import {
 } from '@nestjs/common';
 import type { Webhook, WebhookEntrega } from '@emite-dte/database';
 import { z } from 'zod';
-import { principalActual } from '../auth/contexto';
+import { exigirEmisor, principalActual } from '../auth/contexto';
 import { auditar } from '../comun/auditoria';
 import { CifradorService, ColaService, PrismaService } from '../comun/comun.module';
 import { validar } from '../comun/validacion';
 import { EmisoresModule } from '../emisores/emisores.module';
 import { EmisoresService } from '../emisores/emisores.service';
 import { EVENTOS_WEBHOOK, Notificador, nuevoSecreto, type EventoWebhook } from './webhooks.core';
+import { Permiso } from '../auth/decoradores';
 
 const url = z
   .string()
@@ -199,6 +200,7 @@ export class WebhooksService {
       where: { id: entregaId },
     });
     if (!entrega) throw new NotFoundException(`Entrega ${entregaId} no existe`);
+    await this.obtener(entrega.webhookId);
     if (entrega.estado === 'entregada') {
       throw new ConflictException({
         error: { code: 'YA_ENTREGADA', message: 'La entrega ya fue recibida por el destino' },
@@ -215,6 +217,8 @@ export class WebhooksService {
   private async obtener(id: string): Promise<Webhook> {
     const w = await this.prisma.cliente.webhook.findUnique({ where: { id } });
     if (!w) throw new NotFoundException(`Webhook ${id} no existe`);
+    // Un usuario limitado a algunas empresas no ve ni cambia webhooks de otra.
+    exigirEmisor(w.emisorId);
     return w;
   }
 }
@@ -224,27 +228,32 @@ export class WebhooksController {
   constructor(private readonly webhooks: WebhooksService) {}
 
   @Get('emisores/:emisorId/webhooks')
+  @Permiso('administracion:ver')
   listar(@Param('emisorId') emisorId: string) {
     return this.webhooks.listar(emisorId);
   }
 
   @Post('emisores/:emisorId/webhooks')
+  @Permiso('administracion:crear')
   crear(@Param('emisorId') emisorId: string, @Body() cuerpo: unknown) {
     return this.webhooks.crear(emisorId, validar(esquemaCrearWebhook, cuerpo));
   }
 
   @Patch('webhooks/:id')
+  @Permiso('administracion:modificar')
   editar(@Param('id') id: string, @Body() cuerpo: unknown) {
     return this.webhooks.editar(id, validar(esquemaEditarWebhook, cuerpo));
   }
 
   @Post('webhooks/:id/rotar-secreto')
+  @Permiso('administracion:modificar')
   @HttpCode(200)
   rotar(@Param('id') id: string) {
     return this.webhooks.rotarSecreto(id);
   }
 
   @Post('webhooks/:id/probar')
+  @Permiso('administracion:modificar')
   @HttpCode(202)
   probar(@Param('id') id: string) {
     return this.webhooks.probar(id);
@@ -252,6 +261,7 @@ export class WebhooksController {
 
   /** `?estado=pendiente|entregada|fallida&limit=50` */
   @Get('webhooks/:id/entregas')
+  @Permiso('administracion:ver')
   entregas(
     @Param('id') id: string,
     @Query('estado') estado?: string,
@@ -262,6 +272,7 @@ export class WebhooksController {
   }
 
   @Post('webhooks/entregas/:id/reintentar')
+  @Permiso('administracion:modificar')
   @HttpCode(202)
   reintentar(@Param('id') id: string) {
     return this.webhooks.reintentar(id);

@@ -72,6 +72,10 @@ export const camposGasto = {
   /** Obligatorio si la moneda no es CLP. */
   tipoCambio: tipoCambio.optional(),
   notas: z.string().trim().max(1000).optional(),
+  /** Cuenta de tesorería de donde salió. */
+  cuentaId: z.string().uuid().optional(),
+  /** Se repite cada mes: entra en la proyección de caja. */
+  recurrente: z.boolean().optional(),
 };
 
 export const esquemaGastoImportacion = z

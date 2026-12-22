@@ -86,7 +86,11 @@ export const esquemaFiltroEmpresas = z.object({
   es_cliente: z.enum(['true', 'false']).optional(),
   es_proveedor: z.enum(['true', 'false']).optional(),
   activo: z.enum(['true', 'false', 'todos']).default('true'),
-  orden: z.enum(['razon_social', 'rut', 'reciente']).default('razon_social'),
+  /**
+   * `frecuentes`: a quienes más documentos se les emitió en los últimos 12 meses primero y luego el
+   * resto por razón social; sólo una página (sin `next_cursor`), pensado para el buscador vacío.
+   */
+  orden: z.enum(['razon_social', 'rut', 'reciente', 'frecuentes']).default('razon_social'),
   direccion: z.enum(['asc', 'desc']).default('asc'),
 });
 

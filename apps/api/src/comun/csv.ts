@@ -182,6 +182,21 @@ export function numeroCsvSalida(valor: number | bigint | null | undefined): stri
   return String(Number(valor)).replace('.', ',');
 }
 
+/** «05/01/2026», «5-1-2026» o «2026-01-05» → «2026-01-05»; otra cosa, undefined. */
+export function fechaDesdeCsv(valor: string | undefined): string | undefined {
+  if (!valor) return undefined;
+  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(valor.trim());
+  const iso = dmy
+    ? `${dmy[3]}-${dmy[2]!.padStart(2, '0')}-${dmy[1]!.padStart(2, '0')}`
+    : /^\d{4}-\d{2}-\d{2}$/.test(valor.trim())
+      ? valor.trim()
+      : undefined;
+  if (!iso) return undefined;
+  const d = new Date(`${iso}T00:00:00Z`);
+  // `Date` acepta el 31 de febrero (lo pasa a marzo): solo vale si vuelve al mismo día.
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso ? iso : undefined;
+}
+
 /** Fecha de día (AAAA-MM-DD) para el CSV. */
 export function fechaCsv(valor: Date | null | undefined): string {
   return valor ? valor.toISOString().slice(0, 10) : '';

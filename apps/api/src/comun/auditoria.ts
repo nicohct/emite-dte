@@ -3,10 +3,19 @@ import { actorActual } from '../auth/contexto';
 
 type Tx = Prisma.TransactionClient;
 
+/**
+ * Campos que nunca se copian a la auditoría, aunque vengan cifrados: secretos (`…Cifrado`,
+ * `…Cifrada`), hashes de contraseñas y claves.
+ */
+const SECRETO = /(cifrad[oa]|hash)$/i;
+
 /** Convierte una fila de Prisma (BigInt, Decimal, Date) en JSON plano para la auditoría. */
 export function aJson(valor: unknown): Prisma.InputJsonValue {
   return JSON.parse(
-    JSON.stringify(valor, (_clave, v: unknown) => (typeof v === 'bigint' ? v.toString() : v)),
+    JSON.stringify(valor, (clave, v: unknown) => {
+      if (clave && SECRETO.test(clave)) return undefined;
+      return typeof v === 'bigint' ? v.toString() : v;
+    }),
   ) as Prisma.InputJsonValue;
 }
 
@@ -18,7 +27,7 @@ export async function auditar(
   tx: Tx,
   tabla: string,
   registroId: string,
-  accion: 'crear' | 'actualizar' | 'importar' | 'fusionar',
+  accion: 'crear' | 'actualizar' | 'eliminar' | 'importar' | 'fusionar',
   antes: unknown,
   despues: unknown,
 ): Promise<void> {

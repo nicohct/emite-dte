@@ -40,7 +40,9 @@ export function direccionRespuesta(
   from: string | undefined,
 ): string | null {
   for (const candidato of [replyTo, from]) {
-    const m = /<?([^\s<>@"]+@[^\s<>@"]+\.[^\s<>@"]+)>?\s*$/.exec(candidato?.trim() ?? '');
+    // Sólo el final: la expresión no está anclada al inicio y con textos largos retrocede mucho.
+    const texto = (candidato?.trim() ?? '').slice(-320);
+    const m = /<?([^\s<>@"]+@[^\s<>@"]+\.[^\s<>@"]+)>?\s*$/.exec(texto);
     if (m) return m[1]!.toLowerCase();
   }
   return null;

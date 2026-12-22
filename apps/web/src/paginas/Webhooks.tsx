@@ -1,3 +1,4 @@
+import { KeyRound, ListChecks, Pencil, Plus, Send, Webhook as Webhook_ } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { get, mensajeDeError, patch, post } from '../api';
@@ -6,6 +7,12 @@ import { fechaHora, rut } from '../formato';
 import { useCarga, useEmisor, useIntervalo } from '../hooks';
 import type { EventoWebhook, Webhook, WebhookEntrega } from '../tipos';
 import { SecretoUnaVez } from './Usuarios';
+import { Boton } from '../ui/boton';
+import { CabeceraPagina } from '../ui/cabecera';
+import { useConfirmar } from '../ui/confirmacion';
+import { Insignia } from '../ui/insignia';
+import { TablaDatos, type ColumnaTabla } from '../ui/tabla-datos';
+import { EstadoVacio } from '../ui/vacio';
 
 const EVENTOS: Record<EventoWebhook, string> = {
   'dte.emitido': 'Documento emitido (folio, timbre y firma)',
@@ -23,6 +30,7 @@ const ESTADO_ENTREGA: Record<WebhookEntrega['estado'], { texto: string; clase: s
 };
 
 export function Webhooks() {
+  const confirmar = useConfirmar();
   const { emisor } = useEmisor();
   const lista = useCarga(() => get<Webhook[]>(`/emisores/${emisor.id}/webhooks`), [emisor.id]);
   const [editando, setEditando] = useState<Webhook | 'nuevo' | null>(null);
@@ -41,11 +49,14 @@ export function Webhooks() {
     }
   };
 
-  const rotar = (w: Webhook) => {
+  const rotar = async (w: Webhook) => {
     if (
-      !window.confirm(
-        `¿Rotar el secreto de ${w.url}? Las entregas siguientes se firmarán con el nuevo: actualícelo de inmediato en el sistema que las recibe.`,
-      )
+      !(await confirmar({
+        titulo: '¿Rotar el secreto del webhook?',
+        descripcion: `Las entregas siguientes a ${w.url} se firmarán con el secreto nuevo: actualícelo de inmediato en el sistema que las recibe.`,
+        confirmar: 'Rotar secreto',
+        peligro: true,
+      }))
     ) {
       return;
     }
@@ -64,76 +75,96 @@ export function Webhooks() {
 
   const webhookElegido = lista.datos?.find((w) => w.id === elegido);
 
+  const columnas: ColumnaTabla<Webhook>[] = [
+    {
+      clave: 'destino',
+      titulo: 'Destino',
+      principal: true,
+      celda: (w) => (
+        <div className="grid">
+          <span className="font-mono break-all">{w.url}</span>
+          {w.descripcion && <span className="text-xs text-muted-foreground">{w.descripcion}</span>}
+        </div>
+      ),
+    },
+    {
+      clave: 'eventos',
+      titulo: 'Eventos',
+      celda: (w) => (
+        <div className="flex flex-wrap gap-1">
+          {w.eventos.map((e) => (
+            <Insignia key={e} title={EVENTOS[e]}>
+              {e}
+            </Insignia>
+          ))}
+        </div>
+      ),
+    },
+    {
+      clave: 'estado',
+      titulo: 'Estado',
+      fija: true,
+      celda: (w) => (
+        <Insignia tono={w.activo ? 'exito' : 'neutro'}>{w.activo ? 'Activo' : 'Inactivo'}</Insignia>
+      ),
+    },
+  ];
+
   return (
-    <div className="pila ancha">
-      <div className="titulo">
-        <h1>Webhooks</h1>
-        <button className="primario" onClick={() => setEditando('nuevo')}>
-          Nuevo webhook
-        </button>
-      </div>
-      <p className="tenue">
-        Avisos a otros sistemas (CRM, tienda, contabilidad) cuando cambia un documento de{' '}
-        <strong>{emisor.razonSocial}</strong> ({rut(emisor.rut)}). Cada aviso es un{' '}
-        <code>POST</code> JSON firmado con HMAC-SHA256 según{' '}
-        <a href="https://www.standardwebhooks.com" target="_blank" rel="noreferrer">
-          Standard Webhooks
-        </a>{' '}
-        (headers <code>webhook-id</code>, <code>webhook-timestamp</code> y{' '}
-        <code>webhook-signature</code>). Una respuesta 2xx confirma la recepción; si no, se
-        reintenta durante unas 28 horas.
-      </p>
+    <div className="ui mx-auto grid w-full gap-4">
+      <CabeceraPagina
+        titulo="Webhooks"
+        descripcion={
+          <>
+            Avisos a otros sistemas (CRM, tienda, contabilidad) cuando cambia un documento de{' '}
+            <strong>{emisor.razonSocial}</strong> ({rut(emisor.rut)}). Cada aviso es un{' '}
+            <code>POST</code> JSON firmado con HMAC-SHA256 según{' '}
+            <a href="https://www.standardwebhooks.com" target="_blank" rel="noreferrer">
+              Standard Webhooks
+            </a>{' '}
+            (headers <code>webhook-id</code>, <code>webhook-timestamp</code> y{' '}
+            <code>webhook-signature</code>). Una respuesta 2xx confirma la recepción; si no, se
+            reintenta durante unas 28 horas.
+          </>
+        }
+        acciones={
+          <Boton variante="primario" onClick={() => setEditando('nuevo')}>
+            <Plus aria-hidden />
+            Nuevo webhook
+          </Boton>
+        }
+      />
       <Aviso>{error ?? lista.error}</Aviso>
       {lista.cargando && !lista.datos && <Cargando />}
-      <div className="tabla-desplazable">
-        <table>
-          <thead>
-            <tr>
-              <th>Destino</th>
-              <th>Eventos</th>
-              <th>Estado</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {(lista.datos ?? []).map((w) => (
-              <tr key={w.id} className={w.activo ? '' : 'inactiva'}>
-                <td>
-                  <div className="mono">{w.url}</div>
-                  {w.descripcion && <div className="tenue">{w.descripcion}</div>}
-                </td>
-                <td>
-                  {w.eventos.map((e) => (
-                    <span key={e} className="insignia gris" title={EVENTOS[e]}>
-                      {e}
-                    </span>
-                  ))}
-                </td>
-                <td>
-                  <span className={`insignia ${w.activo ? 'verde' : 'gris'}`}>
-                    {w.activo ? 'Activo' : 'Inactivo'}
-                  </span>
-                </td>
-                <td className="acciones">
-                  <button onClick={() => setElegido(w.id === elegido ? null : w.id)}>
-                    {w.id === elegido ? 'Ocultar entregas' : 'Entregas'}
-                  </button>
-                  {w.activo && <button onClick={() => probar(w)}>Probar</button>}
-                  <button onClick={() => setEditando(w)}>Editar</button>
-                  <button onClick={() => rotar(w)}>Rotar secreto</button>
-                </td>
-              </tr>
-            ))}
-            {lista.datos?.length === 0 && (
-              <tr>
-                <td colSpan={4} className="tenue">
-                  Este emisor no tiene webhooks.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+      <TablaDatos
+        clave="webhooks"
+        columnas={columnas}
+        filas={lista.datos ?? []}
+        idDe={(w) => w.id}
+        etiquetaDe={(w) => w.url}
+        alAbrirFila={(w) => setEditando(w)}
+        claseFila={(w) => (w.activo ? undefined : 'text-muted-foreground')}
+        accionesFila={(w) => [
+          {
+            texto: w.id === elegido ? 'Ocultar entregas' : 'Ver entregas',
+            icono: ListChecks,
+            alElegir: () => setElegido(w.id === elegido ? null : w.id),
+          },
+          ...(w.activo ? [{ texto: 'Probar', icono: Send, alElegir: () => probar(w) }] : []),
+          { texto: 'Editar', icono: Pencil, alElegir: () => setEditando(w) },
+          { texto: 'Rotar secreto', icono: KeyRound, peligro: true, alElegir: () => void rotar(w) },
+        ]}
+        cargando={lista.cargando}
+        vacio={
+          lista.datos && (
+            <EstadoVacio
+              icono={Webhook_}
+              titulo="Este emisor no tiene webhooks"
+              descripcion="Cree uno para avisar a otro sistema cuando cambia un documento."
+            />
+          )
+        }
+      />
 
       {webhookElegido && (
         <Entregas key={`${webhookElegido.id}-${version}`} webhook={webhookElegido} />

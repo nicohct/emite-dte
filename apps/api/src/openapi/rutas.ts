@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { esquemaApiKey } from '../auth/api-keys';
 import { esquemaCambio, esquemaInicio } from '../auth/auth.controller';
+import { esquemaRestablecer, esquemaSolicitudRecuperacion } from '../auth/recuperacion';
+import { esquemaCorreoSalida, esquemaPruebaCorreo } from '../correo/correo-salida.service';
 import { esquemaUsuario, esquemaUsuarioParcial } from '../auth/usuarios';
+import { esquemaFiltroAuditoria } from '../auditoria/auditoria.module';
 import { esquemaPaginacion } from '../comun/paginacion';
 import {
   esquemaCorreoCotizacion,
@@ -13,6 +16,7 @@ import {
 } from '../cotizaciones/cotizaciones.schemas';
 import {
   esquemaCorreoOrdenCompra,
+  esquemaDesdeRecibido,
   esquemaEdicionOrdenCompra,
   esquemaEstadoOrdenCompra,
   esquemaFiltroOrdenesCompra,
@@ -20,7 +24,50 @@ import {
   esquemaRecepcion,
   esquemaVincularRecibido,
 } from '../ordenes-compra/ordenes-compra.schemas';
-import { esquemaEdicionGasto, esquemaFiltroGastos, esquemaGasto } from '../gastos/gastos.schemas';
+import {
+  esquemaAplicarReglas,
+  esquemaClasificar,
+  esquemaConciliar,
+  esquemaConectarFintoc,
+  esquemaEmisorBancos,
+  esquemaSincronizarFintoc,
+  esquemaCuadratura,
+  esquemaFiltroCartolas,
+  esquemaFiltroMovimientos,
+  esquemaFiltroSugerencias,
+  esquemaImportarCartola,
+  esquemaVistaPreviaCartola,
+} from '../bancos/bancos.schemas';
+import {
+  esquemaAnulacionAsiento,
+  esquemaAsientoManual,
+  esquemaCierreAnual,
+  esquemaConfigContable,
+  esquemaCuentaProveedor,
+  esquemaDj1847,
+  esquemaCerrarPeriodo,
+  esquemaCategoriaContable,
+  esquemaContabilizar,
+  esquemaCuentaContable,
+  esquemaEdicionCuentaContable,
+  esquemaEmisorContable,
+  esquemaExportarInforme,
+  esquemaFiltroAsientos,
+  esquemaMayor,
+  esquemaPeriodoContable,
+} from '../contabilidad/contabilidad.schemas';
+import {
+  esquemaExportarContador,
+  esquemaProyeccion,
+  esquemaReal,
+  esquemaResumen,
+} from '../flujo/flujo.schemas';
+import {
+  esquemaEdicionGasto,
+  esquemaFiltroGastos,
+  esquemaGasto,
+  esquemaImportacionGastos,
+} from '../gastos/gastos.schemas';
 import {
   esquemaAgregarOrden,
   esquemaEdicionImportacion,
@@ -31,6 +78,7 @@ import {
 } from '../importaciones/importaciones.schemas';
 import {
   esquemaFiltroInventario,
+  esquemaImportacionStock,
   esquemaMovimiento,
   esquemaPreciosCompra,
 } from '../inventario/inventario.schemas';
@@ -47,6 +95,7 @@ import {
   esquemaDte,
   esquemaEdicion,
   esquemaFiltroDtes,
+  esquemaGuiasPorFacturar,
 } from '../dtes/dtes.schemas';
 import {
   esquemaCaf,
@@ -65,6 +114,7 @@ import { esquemaAnulacion, esquemaContinuidadQuery } from '../folios/folios.sche
 import {
   esquemaActivarVarios,
   esquemaFiltroProductos,
+  esquemaFoto,
   esquemaFusion,
   esquemaProducto,
   esquemaProductoParcial,
@@ -103,10 +153,29 @@ import {
   esquemaLimitesIa,
 } from '../ia/ia.schemas';
 import * as R from './respuestas';
+import { esquemaRol, esquemaRolParcial } from '../auth/roles';
+import { esquemaConsultaInicio } from '../inicio/inicio.module';
+import {
+  esquemaAnulacion as esquemaAnulacionPago,
+  esquemaAntiguedad,
+  esquemaConfigPagos,
+  esquemaEnviarEstadoCuenta,
+  esquemaEstadoCuenta,
+  esquemaRecordatorios,
+  esquemaCuenta,
+  esquemaEdicionCuenta,
+  esquemaEmisorQuery as esquemaEmisorPagos,
+  esquemaFiltroDocumentos,
+  esquemaFiltroPagos,
+  esquemaMarcarPagadas,
+  esquemaPago,
+  esquemaVencimientoRecibido,
+} from '../pagos/pagos.schemas';
 
 export type Etiqueta =
   | 'Autenticación'
   | 'Usuarios'
+  | 'Auditoría'
   | 'API keys'
   | 'Emisores'
   | 'Folios'
@@ -123,9 +192,13 @@ export type Etiqueta =
   | 'Portal del SII'
   | 'Recibidos'
   | 'Registro de compras y ventas'
+  | 'Cobros y pagos'
+  | 'Bancos y conciliación'
+  | 'Contabilidad'
   | 'Reportes'
   | 'Puesta en marcha'
   | 'Inteligencia artificial'
+  | 'Correo de salida'
   | 'Operación';
 
 export interface DefRuta {
@@ -134,8 +207,8 @@ export interface DefRuta {
   descripcion?: string;
   query?: z.AnyZodObject;
   cuerpo?: z.ZodTypeAny;
-  /** JSON, un archivo (`pdf`, `xml`, `html`, `csv`) o `vacia` (204). */
-  respuesta: z.ZodTypeAny | 'pdf' | 'xml' | 'html' | 'csv' | 'vacia';
+  /** JSON, un archivo (`pdf`, `xml`, `html`, `csv`, `imagen`) o `vacia` (204). */
+  respuesta: z.ZodTypeAny | 'pdf' | 'xml' | 'html' | 'csv' | 'imagen' | 'vacia';
   /** Exige `Idempotency-Key`. */
   idempotente?: boolean;
   /** Errores propios de la ruta, además de los comunes (400, 401, 403, 404). */
@@ -210,6 +283,31 @@ export const RUTAS: Record<string, DefRuta> = {
     cuerpo: esquemaCambio,
     respuesta: R.Yo,
   },
+  'GET /auth/recuperar-clave': {
+    etiqueta: 'Autenticación',
+    resumen: '¿Se puede recuperar la contraseña por correo?',
+    descripcion:
+      'Verdadero si hay correo de salida (app o .env) y PUBLIC_URL para armar el enlace.',
+    respuesta: R.RecuperacionDisponible,
+  },
+  'POST /auth/recuperar-clave': {
+    etiqueta: 'Autenticación',
+    resumen: 'Pedir un enlace para elegir una contraseña nueva',
+    descripcion:
+      'Responde siempre lo mismo, exista o no la cuenta. Si es un usuario activo, le llega un enlace de un solo uso que vale 30 minutos (a lo más 3 por hora). Una IP con 5 solicitudes en 15 minutos espera (429).',
+    cuerpo: esquemaSolicitudRecuperacion,
+    respuesta: R.SolicitudRecuperacion,
+    errores: { 429: 'DEMASIADOS_INTENTOS' },
+  },
+  'POST /auth/restablecer-clave': {
+    etiqueta: 'Autenticación',
+    resumen: 'Elegir una contraseña nueva con el enlace del correo',
+    descripcion:
+      'El token es el del fragmento `#token=…` del enlace. Desbloquea la cuenta y cierra todas sus sesiones.',
+    cuerpo: esquemaRestablecer,
+    respuesta: R.Ok,
+    errores: { 400: 'ENLACE_INVALIDO o CLAVE_DEBIL', 429: 'DEMASIADOS_INTENTOS' },
+  },
 
   // --- Usuarios ---
   'GET /usuarios': {
@@ -226,10 +324,35 @@ export const RUTAS: Record<string, DefRuta> = {
   },
   'PATCH /usuarios/:id': {
     etiqueta: 'Usuarios',
-    resumen: 'Editar nombre, rol o estado',
+    resumen: 'Editar nombre, rol, empresas o estado',
     descripcion: 'Desactivar cierra sus sesiones. Siempre debe quedar un admin activo.',
     cuerpo: esquemaUsuarioParcial,
     respuesta: R.Usuario,
+  },
+  'GET /roles': {
+    etiqueta: 'Usuarios',
+    resumen: 'Listar los roles de la matriz de permisos (ADR-033)',
+    respuesta: z.array(R.Rol),
+  },
+  'POST /roles': {
+    etiqueta: 'Usuarios',
+    resumen: 'Crear un rol propio',
+    cuerpo: esquemaRol,
+    respuesta: R.Rol,
+    errores: { 409: 'ROL_DUPLICADO' },
+  },
+  'PATCH /roles/:id': {
+    etiqueta: 'Usuarios',
+    resumen: 'Editar un rol propio (los base no se editan)',
+    cuerpo: esquemaRolParcial,
+    respuesta: R.Rol,
+    errores: { 400: 'ROL_BASE', 409: 'ROL_DUPLICADO' },
+  },
+  'DELETE /roles/:id': {
+    etiqueta: 'Usuarios',
+    resumen: 'Borrar un rol propio sin usuarios',
+    respuesta: 'vacia',
+    errores: { 400: 'ROL_BASE', 409: 'ROL_EN_USO' },
   },
   'POST /usuarios/:id/restablecer-clave': {
     etiqueta: 'Usuarios',
@@ -307,6 +430,37 @@ export const RUTAS: Record<string, DefRuta> = {
     resumen: 'Probar la clave vigente con el proveedor',
     descripcion: 'Lista los modelos del proveedor; no gasta tokens.',
     respuesta: R.VerificacionIa,
+  },
+
+  // --- Correo de salida ---
+  'GET /correo-salida': {
+    etiqueta: 'Correo de salida',
+    resumen: 'Correo de salida vigente: el de la app, el del .env o ninguno',
+    descripcion:
+      'Sólo un Administrador que ve todas las empresas. La contraseña nunca se devuelve (`tieneClave`).',
+    respuesta: R.EstadoCorreoSalida,
+  },
+  'PUT /correo-salida': {
+    etiqueta: 'Correo de salida',
+    resumen: 'Guardar el servidor SMTP de la instalación',
+    descripcion:
+      'Sin `clave` se mantiene la guardada; `""` la borra. Se guarda cifrada con MASTER_KEY. Mientras esté activo, reemplaza a SMTP_* del .env.',
+    cuerpo: esquemaCorreoSalida,
+    respuesta: R.EstadoCorreoSalida,
+    errores: { 400: 'SIN_MASTER_KEY' },
+  },
+  'DELETE /correo-salida': {
+    etiqueta: 'Correo de salida',
+    resumen: 'Quitar la configuración de la app y volver al .env',
+    respuesta: R.EstadoCorreoSalida,
+  },
+  'POST /correo-salida/prueba': {
+    etiqueta: 'Correo de salida',
+    resumen: 'Enviar un correo de prueba con el correo de salida vigente',
+    descripcion:
+      'Sin `para`, al correo de quien prueba. Si falla, `error` trae el motivo del servidor.',
+    cuerpo: esquemaPruebaCorreo,
+    respuesta: R.PruebaCorreo,
   },
 
   // --- Operación ---
@@ -522,6 +676,14 @@ export const RUTAS: Record<string, DefRuta> = {
   },
 
   // --- Clientes y proveedores ---
+  'GET /empresas/exportar': {
+    etiqueta: 'Clientes y proveedores',
+    resumen: 'Exportar a CSV',
+    descripcion:
+      'Los mismos filtros del listado (`q`, `es_cliente`, `es_proveedor`, `activo`), con las columnas que acepta `POST /empresas/importar`: dirección y contacto principales, correos DTE activos separados por coma.',
+    query: conEmisor(esquemaFiltroEmpresas),
+    respuesta: 'csv',
+  },
   'GET /empresas': {
     etiqueta: 'Clientes y proveedores',
     resumen: 'Listar y buscar',
@@ -586,6 +748,14 @@ export const RUTAS: Record<string, DefRuta> = {
     query: emisorEnQuery,
     respuesta: z.array(R.GrupoDuplicados),
   },
+  'GET /productos/categorias': {
+    etiqueta: 'Productos',
+    resumen: 'Categorías en uso',
+    descripcion:
+      'Cada categoría con cuántos productos (no fusionados) la usan, la más usada primero. Al crear o editar, una categoría que coincide con una existente sin mayúsculas, tildes ni signos se guarda con la grafía existente.',
+    query: emisorEnQuery,
+    respuesta: z.array(R.CategoriaProductos),
+  },
   'GET /productos/por-codigo/:codigo': {
     etiqueta: 'Productos',
     resumen: 'Buscar por código',
@@ -632,11 +802,31 @@ export const RUTAS: Record<string, DefRuta> = {
     respuesta: R.Producto,
     errores: { 409: 'PRODUCTO_DUPLICADO' },
   },
+  'GET /productos/:id/foto': {
+    etiqueta: 'Productos',
+    resumen: 'Foto del producto',
+    descripcion: 'La imagen tal como se subió (JPEG, PNG o WebP). 404 si no tiene.',
+    respuesta: 'imagen',
+  },
+  'PUT /productos/:id/foto': {
+    etiqueta: 'Productos',
+    resumen: 'Subir o reemplazar la foto',
+    descripcion:
+      'JPEG, PNG o WebP de hasta 2 MB en base64 (se acepta con o sin prefijo `data:`). El formato se reconoce por el contenido. Se guarda en disco junto a los PDF.',
+    cuerpo: esquemaFoto,
+    respuesta: z.object({ tieneFoto: z.literal(true) }).openapi('FotoGuardada'),
+    errores: { 400: 'FOTO_GRANDE, FOTO_FORMATO' },
+  },
+  'DELETE /productos/:id/foto': {
+    etiqueta: 'Productos',
+    resumen: 'Quitar la foto',
+    respuesta: z.object({ tieneFoto: z.literal(false) }).openapi('FotoQuitada'),
+  },
   'PATCH /productos/:id': {
     etiqueta: 'Productos',
     resumen: 'Editar',
     descripcion:
-      'Un precio nuevo queda en el historial. `categoria: null` quita la categoría. `origen: "manual"` (el único valor admitido) adopta como catálogo vigente un producto que vino del historial o de un CSV.',
+      'Un precio nuevo queda en el historial. `categoria: null` quita la categoría y `impuestoAdicionalCodigo: null` el impuesto adicional; lo mismo `marca`, `codigoBarras`, `stockMinimo` y `proveedorPreferidoId`. `origen: "manual"` (el único valor admitido) adopta como catálogo vigente un producto que vino del historial o de un CSV.',
     cuerpo: esquemaProductoParcial,
     respuesta: R.Producto,
   },
@@ -649,6 +839,14 @@ export const RUTAS: Record<string, DefRuta> = {
       'Por omisión, fecha de emisión más reciente primero (`orden` y `direccion` cambian la columna). `estado` acepta varios separados por coma; sin él no aparecen los borradores descartados. `q`: RUT o parte de la razón social; `producto`: código o nombre en las líneas; `periodo`: mes AAAA-MM; `correo=si|no`; `ref_tipo` y `ref_folio`: referencias.',
     query: esquemaFiltroDtes.merge(esquemaPaginacion),
     respuesta: R.pagina(R.DteListado, 'PaginaDtes'),
+  },
+  'GET /dtes/guias-por-facturar': {
+    etiqueta: 'Documentos',
+    resumen: 'Guías de un cliente sin factura',
+    descripcion:
+      'Guías de despacho emitidas al cliente (indicador de traslado 1, 2 o 3) que ninguna factura del mismo ambiente cita todavía; una factura en borrador también cuenta. Las más antiguas primero, hasta 200.',
+    query: esquemaGuiasPorFacturar,
+    respuesta: z.array(R.DteListado),
   },
   'GET /dtes/resumen': {
     etiqueta: 'Documentos',
@@ -679,6 +877,13 @@ export const RUTAS: Record<string, DefRuta> = {
     errores: { 409: 'SIN_FOLIOS, CAF_VENCIDO, DTE_INMUTABLE, EMISOR_SIN_RESOLUCION' },
   },
   // --- Cotizaciones ---
+  'GET /cotizaciones/exportar': {
+    etiqueta: 'Cotizaciones',
+    resumen: 'Exportar a CSV',
+    descripcion: 'Los mismos filtros y orden del listado, hasta 20.000 filas.',
+    query: conEmisor(esquemaFiltroCotizaciones),
+    respuesta: 'csv',
+  },
   'GET /cotizaciones': {
     etiqueta: 'Cotizaciones',
     resumen: 'Listar con filtros',
@@ -767,6 +972,14 @@ export const RUTAS: Record<string, DefRuta> = {
     query: conEmisor(esquemaFiltroInventario),
     respuesta: 'csv',
   },
+  'GET /inventario/por-reponer': {
+    etiqueta: 'Inventario',
+    resumen: 'Productos por reponer',
+    descripcion:
+      'Activos que llevan inventario con `stockMinimo` y stock igual o bajo él. `sugerido` lleva el stock al doble del mínimo descontando lo pendiente en órdenes de compra abiertas; `ultimoPrecio` es el último pagado (al proveedor preferido si lo tiene).',
+    query: emisorEnQuery,
+    respuesta: z.array(R.ProductoPorReponer),
+  },
   'GET /inventario/precios-compra': {
     etiqueta: 'Inventario',
     resumen: 'Último precio de compra por proveedor',
@@ -795,7 +1008,24 @@ export const RUTAS: Record<string, DefRuta> = {
       409: 'PRODUCTO_SIN_INVENTARIO, STOCK_INICIAL_REPETIDO',
     },
   },
+  'POST /inventario/importar': {
+    etiqueta: 'Inventario',
+    resumen: 'Stock inicial desde CSV',
+    descripcion:
+      'Columnas `codigo`, `cantidad` y `costo_unitario` (pesos por unidad). Cada fila carga el stock inicial de un producto que todavía no tiene movimientos; si no llevaba inventario, pasa a llevarlo. Con `simular: true` valida y cuenta sin escribir. En la respuesta, `creadas` son los stocks cargados y `actualizadas` los productos que empezaron a llevar inventario.',
+    cuerpo: conEmisor(esquemaImportacionStock),
+    respuesta: R.ResultadoImportacion,
+    errores: { 400: 'CSV_COLUMNAS' },
+  },
   // --- Importaciones y gastos sin DTE (ADR-026, etapa 3) ---
+  'GET /importaciones/exportar': {
+    etiqueta: 'Importaciones',
+    resumen: 'Exportar a CSV',
+    descripcion:
+      'Una fila por carpeta con sus órdenes de compra, proveedores, DIN y total de gastos.',
+    query: conEmisor(esquemaFiltroImportaciones),
+    respuesta: 'csv',
+  },
   'GET /importaciones': {
     etiqueta: 'Importaciones',
     resumen: 'Listar carpetas',
@@ -893,31 +1123,58 @@ export const RUTAS: Record<string, DefRuta> = {
     respuesta: R.Importacion,
     errores: { 409: 'IMPORTACION_ABIERTA' },
   },
+  'GET /gastos/categorias': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Categorías de gasto',
+    descripcion: 'Las que ya se usan, con cuántos gastos y su monto, más las sugeridas sin uso.',
+    query: conEmisor(z.object({})),
+    respuesta: z.array(R.CategoriaGasto),
+  },
+  'GET /gastos/exportar': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Exportar gastos a CSV',
+    descripcion:
+      'Los mismos filtros del listado, con las columnas que acepta `POST /gastos/importar`.',
+    query: conEmisor(esquemaFiltroGastos),
+    respuesta: 'csv',
+  },
+  'POST /gastos/importar': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Importar gastos desde CSV',
+    descripcion:
+      'Columnas `fecha`, `descripcion` y `monto` (pesos); opcionales `categoria`, `proveedor`, `documento`, `cuenta` (por su nombre), `recurrente` y `notas`. `simular: true` valida sin escribir.',
+    cuerpo: conEmisor(esquemaImportacionGastos),
+    respuesta: R.ResultadoImportacion,
+    errores: { 400: 'CSV_COLUMNAS' },
+  },
   'GET /gastos': {
-    etiqueta: 'Importaciones',
+    etiqueta: 'Cobros y pagos',
     resumen: 'Gastos sin DTE',
     descripcion:
-      'Facturas del extranjero, fletes o seguros pagados afuera, comprobantes sin XML. `q` busca en la descripción, el proveedor y el documento.',
+      'Arriendo, sueldos, honorarios, comisiones, facturas del extranjero y comprobantes sin XML. `q` busca en la descripción, el proveedor y el documento; `totales` suma todo lo que cumple el filtro.',
     query: conEmisor(esquemaFiltroGastos.merge(esquemaPaginacion)),
-    respuesta: R.pagina(R.Gasto, 'PaginaGastos'),
+    respuesta: R.PaginaGastos,
   },
   'POST /gastos': {
-    etiqueta: 'Importaciones',
+    etiqueta: 'Cobros y pagos',
     resumen: 'Registrar un gasto sin DTE',
-    descripcion: 'En otra moneda lleva `tipoCambio`; `monto` queda en pesos.',
+    descripcion:
+      'En otra moneda lleva `tipoCambio`; `monto` queda en pesos. Con `cuentaId` descuenta del saldo de esa cuenta.',
     cuerpo: conEmisor(esquemaGasto),
     respuesta: R.Gasto,
-    errores: { 400: 'TIPO_CAMBIO_REQUERIDO, PROVEEDOR_NO_EXISTE' },
+    errores: {
+      400: 'TIPO_CAMBIO_REQUERIDO, PROVEEDOR_NO_EXISTE, CUENTA_NO_EXISTE, CUENTA_INACTIVA',
+    },
   },
   'PATCH /gastos/:id': {
-    etiqueta: 'Importaciones',
+    etiqueta: 'Cobros y pagos',
     resumen: 'Editar un gasto sin DTE',
     cuerpo: esquemaEdicionGasto,
     respuesta: R.Gasto,
     errores: { 409: 'GASTO_EN_USO' },
   },
   'DELETE /gastos/:id': {
-    etiqueta: 'Importaciones',
+    etiqueta: 'Cobros y pagos',
     resumen: 'Borrar un gasto sin DTE',
     respuesta: 'vacia',
     errores: { 409: 'GASTO_EN_USO' },
@@ -992,6 +1249,19 @@ export const RUTAS: Record<string, DefRuta> = {
       'Para corregir un error al registrarla; no en una orden cerrada o anulada. Lo que entró al inventario se revierte (el kardex conserva ambos movimientos).',
     respuesta: R.OrdenCompraDetalle,
     errores: { 409: 'ORDEN_CERRADA' },
+  },
+  'POST /ordenes-compra/desde-recibido': {
+    etiqueta: 'Órdenes de compra',
+    resumen: 'Orden desde una factura recibida',
+    descripcion:
+      'Para una factura (33 o 34) que llegó sin orden previa: crea la orden confirmada con una línea por línea del documento, la vincula y, con `recibir: true`, registra la recepción de todo (requiere también `compras:modificar`). Cada línea lleva el producto del catálogo cuyo código o código de barras coincide con el de la factura; `lineas` cambia el producto, lo quita (`null`) u omite la línea. Si el proveedor no está en el catálogo, se agrega. Con `simular: true` devuelve la propuesta sin escribir.',
+    cuerpo: esquemaDesdeRecibido,
+    respuesta: z.union([R.OrdenCompraDetalle, R.PropuestaOrdenDesdeRecibido]),
+    errores: {
+      400: 'TIPO_NO_COMPRA, RECIBIDO_SIN_LINEAS, LINEA_NO_EXISTE, PRODUCTO_NO_EXISTE, SIN_LINEAS',
+      403: 'SIN_PERMISO',
+      409: 'RECIBIDO_YA_VINCULADO, RECIBIDO_RECLAMADO',
+    },
   },
   'POST /ordenes-compra/:id/recibidos': {
     etiqueta: 'Órdenes de compra',
@@ -1440,6 +1710,14 @@ export const RUTAS: Record<string, DefRuta> = {
     query: esquemaFiltroRcvDocumentos.omit({ periodo: true }),
     respuesta: R.pagina(R.RcvDocumento, 'PaginaRcvDocumentos'),
   },
+  'GET /registro/:periodo/cierre': {
+    etiqueta: 'Registro de compras y ventas',
+    resumen: 'Asistente «Cerrar mes»',
+    descripcion:
+      'Estado de cada paso del cierre del período en producción: ventas cuadradas con el registro del SII (sin borradores, documentos sin respuesta ni rechazados), compras decididas en el SII, recibidos decididos en la bandeja, IVA calculado y F29 declarado. Cada paso trae `estado` (`listo`, `pendiente`, `sin_datos` o `aviso`), un resumen, lo que falta y la pantalla donde se resuelve. No guarda nada: se recalcula en cada consulta.',
+    query: emisorEnQuery,
+    respuesta: R.CierreMes,
+  },
   'GET /registro/:periodo/iva': {
     etiqueta: 'Registro de compras y ventas',
     resumen: 'IVA del F29 estimado para el mes',
@@ -1468,11 +1746,572 @@ export const RUTAS: Record<string, DefRuta> = {
   },
 
   // --- Historial e inteligencia de negocios (ADR-022, fase 6) ---
+  'GET /inicio': {
+    etiqueta: 'Reportes',
+    resumen: 'Inicio: pendientes, alertas, últimos clientes e indicadores del mes',
+    descripcion:
+      'Cada sección sale sólo si quien pregunta puede ver su área (ADR-033); `null` si no.',
+    query: esquemaConsultaInicio,
+    respuesta: R.Inicio,
+  },
+  // --- Cobros y pagos ---
+  'GET /tesoreria/cuentas': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Cuentas de tesorería',
+    descripcion:
+      'Caja, cuentas bancarias y otras, con su saldo: el inicial más lo cobrado, menos lo pagado y los gastos sin DTE con esa cuenta, desde la fecha del saldo inicial y sin los pagos anulados.',
+    query: esquemaEmisorPagos,
+    respuesta: z.array(R.CuentaTesoreria),
+  },
+  'POST /tesoreria/cuentas': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Crear una cuenta de tesorería',
+    cuerpo: esquemaCuenta,
+    respuesta: R.CuentaTesoreria,
+    errores: { 409: 'CUENTA_REPETIDA' },
+  },
+  'PATCH /tesoreria/cuentas/:id': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Editar una cuenta de tesorería',
+    descripcion: 'Una cuenta con pagos no se borra: se desactiva con `activa: false`.',
+    cuerpo: esquemaEdicionCuenta,
+    respuesta: R.CuentaTesoreria,
+    errores: { 409: 'CUENTA_REPETIDA' },
+  },
+  'GET /pagos': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Cobros y pagos registrados',
+    descripcion:
+      'Lo más reciente primero, con su reparto entre documentos. Sin `anulados=si`, sólo los vigentes.',
+    query: esquemaFiltroPagos.merge(esquemaPaginacion),
+    respuesta: R.pagina(R.Pago, 'PaginaPagos'),
+  },
+  'GET /pagos/documentos': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Documentos por cobrar o por pagar',
+    descripcion: [
+      '`sentido=cobro`: facturas, boletas y notas de débito emitidas; `sentido=pago`: facturas y notas de débito recibidas (no las reclamadas). Del ambiente del emisor.',
+      'Saldo = total − notas de crédito que lo citan − lo asignado en pagos vigentes. Vence en `fechaVencimiento` o, sin ella, en la emisión más los días de crédito de la contraparte si compra a crédito. Lo emitido o recibido antes de `pagosDesde` se da por pagado. Ordenados por vencimiento; hasta 1000 (`truncado`).',
+    ].join('\n\n'),
+    query: esquemaFiltroDocumentos,
+    respuesta: R.DocumentosPorPagar,
+  },
+  'GET /pagos/config': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Configuración de cobros y pagos',
+    descripcion: 'Desde cuándo se registran y la plantilla del recordatorio de cobro.',
+    query: esquemaEmisorPagos,
+    respuesta: R.ConfigPagos,
+  },
+  'PUT /pagos/config': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Guardar la configuración de cobros y pagos',
+    descripcion:
+      'Lo emitido o recibido antes de `pagosDesde` se da por pagado (historial cobrado fuera de la aplicación); `null`: todo cuenta. `plantillaRecordatorio` admite `{cliente}`, `{documentos}`, `{total}`, `{vencido}` y `{empresa}`; `null` vuelve a la de la aplicación. Lo que no viene no cambia.',
+    cuerpo: esquemaConfigPagos,
+    respuesta: R.ConfigPagos,
+  },
+  'POST /bancos/cartolas': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Importar una cartola',
+    descripcion:
+      'El archivo tal como lo entrega el banco, en base64: MT940, Excel (.xlsx) o CSV con columnas de fecha, glosa, cargos y abonos (o monto) y, si viene, saldo; los encabezados se buscan en las primeras 40 filas. Santander tiene lector propio (CSV y TXT). Un Excel con clave se abre en memoria con `clave`, con la guardada de la cuenta o con las claves que suelen salir del RUT de la empresa (últimos cuatro dígitos antes del verificador, primeros cuatro, RUT sin verificador); si ninguna sirve, responde `CARTOLA_CON_CLAVE`, y la que lo abre se guarda cifrada si `recordarClave`. Para otro banco, `mapeo` dice qué columna es cada dato; al importar de verdad se guarda para la cuenta y las próximas cartolas se leen igual. Un movimiento que ya llegó en otra cartola de la cuenta no se repite (`duplicados`). Con columna de saldo o en MT940, revisa que los saldos cuadren y avisa si no. `simular: true` lee sin guardar.',
+    cuerpo: esquemaImportarCartola,
+    respuesta: R.ResultadoCartola,
+    errores: {
+      400: 'CARTOLA_ILEGIBLE, CARTOLA_SIN_COLUMNAS, CARTOLA_CON_CLAVE, ARCHIVO_GRANDE, CUENTA_INACTIVA',
+      404: 'CUENTA_NO_EXISTE',
+      409: 'CARTOLA_REPETIDA',
+    },
+  },
+  'POST /bancos/cartolas/vista-previa': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Ver las primeras filas de una cartola',
+    descripcion:
+      'Para elegir las columnas a mano: las primeras 25 filas como texto, las columnas guardadas para la cuenta y las que se proponen (las guardadas o las reconocidas por su nombre). Si el banco tiene lector propio (MT940, Santander), `lectorPropio` lo dice y no hay que elegir nada. No guarda nada.',
+    cuerpo: esquemaVistaPreviaCartola,
+    respuesta: R.VistaPreviaCartola,
+    errores: { 400: 'CARTOLA_ILEGIBLE, ARCHIVO_GRANDE, CUENTA_INACTIVA', 404: 'CUENTA_NO_EXISTE' },
+  },
+  'DELETE /bancos/cuentas/:id/clave-cartola': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Olvidar la clave de cartola de una cuenta',
+    descripcion:
+      'La próxima cartola protegida se intenta abrir con las claves que suelen salir del RUT de la empresa y, si ninguna sirve, pide la clave.',
+    query: esquemaEmisorBancos,
+    respuesta: 'vacia',
+    errores: { 404: 'CUENTA_NO_EXISTE' },
+  },
+  'DELETE /bancos/cuentas/:id/columnas': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Olvidar las columnas de cartola de una cuenta',
+    descripcion: 'La próxima cartola vuelve a reconocer las columnas por su nombre.',
+    query: esquemaEmisorBancos,
+    respuesta: 'vacia',
+    errores: { 404: 'CUENTA_NO_EXISTE' },
+  },
+  'GET /bancos/cartolas': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Cartolas importadas',
+    descripcion: 'Las 200 más recientes, con cuántos movimientos quedan pendientes.',
+    query: esquemaFiltroCartolas,
+    respuesta: z.array(R.Cartola),
+  },
+  'DELETE /bancos/cartolas/:id': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Borrar una cartola',
+    descripcion: 'Con sus movimientos, si ninguno está conciliado.',
+    respuesta: 'vacia',
+    errores: { 409: 'CARTOLA_CONCILIADA' },
+  },
+  'GET /bancos/movimientos': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Movimientos bancarios',
+    descripcion:
+      'Por cuenta, cartola, estado, fechas o texto en la glosa o el documento, con totales por estado.',
+    query: esquemaFiltroMovimientos.merge(esquemaPaginacion),
+    respuesta: R.PaginaMovimientosBancarios,
+  },
+  'GET /bancos/fuentes': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Fuentes automáticas de movimientos',
+    descripcion:
+      'Si el conector opcional con Fintoc está activo (variable `FINTOC_SECRET_KEY`). Apagado por omisión.',
+    respuesta: R.FuentesBancarias,
+  },
+  'PUT /bancos/cuentas/:id/fintoc': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Conectar una cuenta a Fintoc',
+    descripcion:
+      'Guarda el id de la cuenta en Fintoc y su link token (cifrado con MASTER_KEY; nunca se devuelve). Sólo con el conector activo.',
+    cuerpo: esquemaConectarFintoc,
+    respuesta: R.ConexionFintoc,
+    errores: { 400: 'FINTOC_DESHABILITADO, CUENTA_INACTIVA', 404: 'CUENTA_NO_EXISTE' },
+  },
+  'DELETE /bancos/cuentas/:id/fintoc': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Desconectar una cuenta de Fintoc',
+    descripcion: 'Borra el id y el link token guardados. Los movimientos ya traídos quedan.',
+    query: esquemaEmisorBancos,
+    respuesta: 'vacia',
+  },
+  'POST /bancos/cuentas/:id/fintoc/sincronizar': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Traer movimientos desde Fintoc',
+    descripcion:
+      'Pide a Fintoc los movimientos entre `desde` y `hasta` (por omisión, desde 3 días antes de la última sincronización o 30 días atrás, hasta hoy) y los guarda como una cartola más (formato `fintoc`): lo repetido no se duplica. Si la misma cuenta también recibe cartolas a mano, un movimiento puede llegar con otra glosa y repetirse: use una sola fuente por cuenta.',
+    cuerpo: esquemaSincronizarFintoc,
+    respuesta: R.ResultadoCartola,
+    errores: { 400: 'FINTOC_DESHABILITADO, FINTOC_SIN_CONECTAR, FINTOC_ERROR' },
+  },
+  'GET /bancos/sugerencias': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Sugerencias de conciliación',
+    descripcion:
+      'Para cada movimiento pendiente (hasta 200, los más antiguos primero), hasta 5 sugerencias con puntaje de 0 a 100 y sus motivos: una regla aprendida por la glosa, un cobro o pago ya registrado por el mismo monto, un documento abierto (mismo monto, fecha cerca del vencimiento, RUT, nombre o folio en la glosa) o varias facturas de una contraparte que suman el monto.',
+    query: esquemaFiltroSugerencias,
+    respuesta: R.SugerenciasConciliacion,
+  },
+  'POST /bancos/movimientos/:id/conciliar': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Conciliar con documentos o con un pago',
+    descripcion:
+      '`{ tipo: "documentos", asignaciones }` crea el cobro (abono) o pago (cargo) por el monto del movimiento en su cuenta, repartido entre los documentos; `{ tipo: "pago", pagoId }` enlaza uno ya registrado por el mismo monto. Exige `finanzas:sensible`, como registrar un pago.',
+    cuerpo: esquemaConciliar,
+    respuesta: R.MovimientoBancario,
+    errores: {
+      400: 'ASIGNADO_EXCEDE',
+      404: 'PAGO_NO_EXISTE',
+      409: 'MOVIMIENTO_NO_PENDIENTE, PAGO_DISTINTO, PAGO_OTRA_CUENTA, PAGO_YA_CONCILIADO, MONTO_EXCEDE_SALDO',
+    },
+  },
+  'POST /bancos/movimientos/:id/clasificar': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Clasificar un movimiento sin documento',
+    descripcion:
+      '`gasto` (sólo cargos) crea un gasto sin DTE en la cuenta; `traspaso` crea un traspaso con la otra cuenta (y concilia también el movimiento espejo de esa cuenta, si llegó); `ignorar` lo deja fuera. `recordar: true` guarda una regla con la glosa sin números.',
+    cuerpo: esquemaClasificar,
+    respuesta: R.MovimientoBancario,
+    errores: {
+      400: 'ABONO_NO_ES_GASTO, MISMA_CUENTA',
+      404: 'CUENTA_NO_EXISTE',
+      409: 'MOVIMIENTO_NO_PENDIENTE',
+    },
+  },
+  'POST /bancos/movimientos/:id/deshacer': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Deshacer una conciliación',
+    descripcion:
+      'Vuelve a pendiente. Si la conciliación creó el pago, lo anula; si creó el gasto o el traspaso, lo borra. Un pago enlazado que ya existía queda como estaba.',
+    respuesta: R.MovimientoBancario,
+  },
+  'POST /bancos/reglas/aplicar': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Aplicar las reglas aprendidas',
+    descripcion: 'Clasifica los movimientos pendientes cuya glosa calza con una regla.',
+    cuerpo: esquemaAplicarReglas,
+    respuesta: R.ResultadoReglas,
+  },
+  'GET /bancos/reglas': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Reglas aprendidas',
+    query: esquemaFiltroCartolas,
+    respuesta: z.array(R.ReglaConciliacion),
+  },
+  'DELETE /bancos/reglas/:id': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Borrar una regla',
+    respuesta: 'vacia',
+  },
+  'GET /bancos/cuadratura': {
+    etiqueta: 'Bancos y conciliación',
+    resumen: 'Saldo de la aplicación frente al del banco',
+    descripcion:
+      'El saldo de la cuenta según lo registrado y el último saldo que informó el banco (en la cartola más reciente o en el último movimiento con saldo), con los pendientes.',
+    query: esquemaCuadratura,
+    respuesta: R.CuadraturaCuenta,
+    errores: { 404: 'CUENTA_NO_EXISTE' },
+  },
+  'GET /contabilidad/cuentas': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Plan de cuentas',
+    descripcion:
+      'Ordenado por código, con el nivel y cuántas líneas de asientos vigentes tiene cada cuenta.',
+    query: esquemaEmisorContable,
+    respuesta: z.array(R.CuentaPlan),
+  },
+  'GET /contabilidad/clasificador': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Clasificador SII de cuentas',
+    descripcion:
+      'Códigos del clasificador de las DJ 1847 y 1926 (secciones I y II) y códigos de concepto de las cuentas de resultado. La empresa no los cambia: elige a cuál asocia cada cuenta.',
+    respuesta: R.ClasificadorSii,
+  },
+  'GET /contabilidad/cuentas/version': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Versión del plan global',
+    descripcion:
+      'La versión del plan base que tiene aplicada la empresa (null si nunca creó el plan), la vigente, qué traen las versiones pendientes, cuántas cuentas se agregarían o corregirían y las cuentas del plan global que chocan con una cuenta propia.',
+    query: esquemaEmisorContable,
+    respuesta: R.VersionPlanCuentas,
+  },
+  'POST /contabilidad/cuentas/plan-base': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Crear o actualizar el plan base',
+    descripcion:
+      'Crea el plan base para pymes o lo lleva a la versión vigente del plan global: agrega las cuentas que falten, corrige el código SII, el concepto y el nombre oficial de las que vienen del plan base, y asigna la cuenta de cada categoría sugerida de gasto. No cambia nombres visibles, subcuentas propias ni asientos; las cuentas que chocan con una propia se informan en `conflictos`.',
+    cuerpo: esquemaEmisorContable,
+    respuesta: R.ResultadoPlanBase,
+  },
+  'POST /contabilidad/cuentas': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Agregar una cuenta',
+    descripcion:
+      'Con `codigo`, la cuenta madre debe existir y ser de la misma clase. Con `madre` (modo simple), el código es el siguiente libre bajo esa cuenta y la clase es la suya. Sin código SII hereda el de su madre. Si la madre recibía asientos y no tiene ninguno, pasa a título.',
+    cuerpo: esquemaCuentaContable,
+    respuesta: R.CuentaContable,
+    errores: {
+      400: 'CUENTA_MADRE_INVALIDA, CODIGO_SII_INVALIDO',
+      409: 'CODIGO_REPETIDO, CUENTA_MADRE_CON_MOVIMIENTOS',
+    },
+  },
+  'PATCH /contabilidad/cuentas/:id': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Editar una cuenta',
+    descripcion:
+      'Nombre visible, imputable, activa y, en las cuentas propias, los códigos SII. Una cuenta de sistema no se desactiva ni pasa a título; una del plan base no cambia su código SII.',
+    cuerpo: esquemaEdicionCuentaContable,
+    respuesta: R.CuentaContable,
+    errores: {
+      400: 'CODIGO_SII_INVALIDO',
+      409: 'CUENTA_DE_SISTEMA, CUENTA_CON_MOVIMIENTOS, CODIGO_SII_BLOQUEADO',
+    },
+  },
+  'GET /contabilidad/config': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Configuración contable',
+    descripcion:
+      'Régimen tributario de la empresa, versión del plan global aplicada y si le toca la DJ 1847 (sólo el semi integrado, Res. Ex. 123/2020).',
+    query: esquemaEmisorContable,
+    respuesta: R.ConfigContable,
+  },
+  'PUT /contabilidad/config': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Indicar el régimen tributario',
+    cuerpo: esquemaConfigContable,
+    respuesta: R.ConfigContable,
+  },
+  'GET /contabilidad/proveedores': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Cuenta de cada proveedor',
+    descripcion:
+      'Proveedores con compras recibidas y la cuenta que se usa cuando una compra suya no tiene categoría de gasto (sin cuenta, «Compras»).',
+    query: esquemaEmisorContable,
+    respuesta: z.array(R.ProveedorContable),
+  },
+  'PUT /contabilidad/proveedores': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Asignar la cuenta de un proveedor',
+    cuerpo: esquemaCuentaProveedor,
+    respuesta: z.object({ rut: z.string(), cuenta: R.ProveedorContable.shape.cuenta }),
+    errores: { 400: 'CUENTA_NO_IMPUTABLE' },
+  },
+  'GET /contabilidad/categorias': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Cuenta de cada categoría de gasto',
+    descripcion:
+      'Las categorías usadas en gastos sin DTE y recibidos, y las ya asignadas; sin cuenta van a «Otros gastos».',
+    query: esquemaEmisorContable,
+    respuesta: z.array(R.CategoriaContable),
+  },
+  'PUT /contabilidad/categorias': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Asignar la cuenta de una categoría',
+    cuerpo: esquemaCategoriaContable,
+    respuesta: z.object({ categoria: z.string(), cuenta: R.CategoriaContable.shape.cuenta }),
+    errores: { 400: 'CUENTA_NO_IMPUTABLE' },
+  },
+  'GET /contabilidad/asientos': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Asientos (libro diario)',
+    query: esquemaFiltroAsientos.merge(esquemaPaginacion),
+    respuesta: R.pagina(R.Asiento, 'PaginaAsientos'),
+  },
+  'POST /contabilidad/contabilizar': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Contabilizar un periodo',
+    descripcion:
+      'Genera los asientos automáticos de ventas, compras, cobros, pagos, gastos sin DTE y traspasos del periodo (hasta un año). Idempotente: rehace un asiento si su origen cambió y lo anula si el origen ya no cuenta. No toca los manuales.',
+    cuerpo: esquemaContabilizar,
+    respuesta: R.ResultadoContabilizar,
+    errores: { 409: 'PLAN_FALTA | PERIODO_CERRADO' },
+  },
+  'GET /contabilidad/cierres': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Cierres de periodo',
+    descripcion:
+      'Hasta qué fecha está cerrada la contabilidad, los cierres hechos y los años con asiento de cierre. Lo cerrado no se contabiliza, no recibe asientos manuales y no se anula.',
+    query: esquemaEmisorContable,
+    respuesta: R.CierresContables,
+  },
+  'POST /contabilidad/cierres': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Cerrar el periodo hasta una fecha',
+    descripcion:
+      'Contabiliza lo pendiente desde el último cierre (o desde el 1 de enero de ese año) y cierra hasta la fecha. Si algo no se pudo contabilizar, no cierra y lo detalla.',
+    cuerpo: esquemaCerrarPeriodo,
+    respuesta: R.ResultadoCierrePeriodo,
+    errores: { 400: 'FECHA_FUTURA', 409: 'PERIODO_CERRADO | CONTABILIZAR_ERRORES' },
+  },
+  'POST /contabilidad/cierres/reabrir': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Reabrir el último cierre',
+    descripcion:
+      'Borra el último cierre. Si era un cierre anual, anula su asiento de cierre y la apertura del año siguiente.',
+    cuerpo: esquemaEmisorContable,
+    respuesta: R.ResultadoReabrirPeriodo,
+    errores: { 409: 'SIN_CIERRE' },
+  },
+  'POST /contabilidad/cierres/anual': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Cierre anual',
+    descripcion:
+      'Contabiliza el año, lleva ingresos y gastos a «Resultado del ejercicio» con un asiento al 31 de diciembre, crea la apertura del año siguiente con los saldos de balance y cierra el periodo. Si al plan le falta la cuenta de resultado, la agrega.',
+    cuerpo: esquemaCierreAnual,
+    respuesta: R.ResultadoCierreAnual,
+    errores: {
+      400: 'FECHA_FUTURA',
+      409: 'PERIODO_CERRADO | CIERRE_EXISTE | CONTABILIZAR_ERRORES | PLAN_FALTA',
+    },
+  },
+  'POST /contabilidad/asientos': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Asiento manual',
+    descripcion:
+      'Para el contador: cuadrado, con al menos dos líneas en cuentas imputables y activas.',
+    cuerpo: esquemaAsientoManual,
+    respuesta: R.Asiento,
+    errores: { 400: 'ASIENTO_DESCUADRADO, CUENTA_NO_IMPUTABLE' },
+  },
+  'POST /contabilidad/asientos/:id/anular': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Anular un asiento manual',
+    descripcion: 'Los automáticos se corrigen en su origen y se vuelve a contabilizar.',
+    cuerpo: esquemaAnulacionAsiento,
+    respuesta: z.object({ id: z.string().uuid(), anuladoEn: z.string() }),
+    errores: { 409: 'ASIENTO_AUTOMATICO, ASIENTO_ANULADO' },
+  },
+  'GET /contabilidad/libro-diario': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Libro diario',
+    descripcion: 'Los asientos vigentes del periodo en orden (hasta 5.000), con sus totales.',
+    query: esquemaPeriodoContable.innerType(),
+    respuesta: R.LibroDiario,
+  },
+  'GET /contabilidad/libro-mayor': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Libro mayor',
+    descripcion:
+      'Por cuenta: saldo anterior, cada movimiento con el saldo acumulado (en el sentido natural de la cuenta) y saldo final. Sin `cuentaId`, todas las que tienen movimientos o saldo.',
+    query: esquemaMayor.innerType(),
+    respuesta: R.LibroMayor,
+  },
+  'GET /contabilidad/balance': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Balance de 8 columnas',
+    descripcion:
+      'Sumas, saldos, inventario y resultados de las cuentas con movimientos en el periodo, con la utilidad o pérdida del ejercicio que cuadra cada pareja. Para el balance del año, use desde el 1 de enero.',
+    query: esquemaPeriodoContable.innerType(),
+    respuesta: R.BalanceOchoColumnas,
+  },
+  'GET /contabilidad/estado-resultados': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Estado de resultados',
+    descripcion:
+      'Ingresos y costos y gastos del periodo, agrupados por el título de dos niveles de su código.',
+    query: esquemaPeriodoContable.innerType(),
+    respuesta: R.EstadoResultados,
+  },
+  'GET /contabilidad/informes/exportar': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Exportar un informe a Excel',
+    descripcion: '`informe=diario|mayor|balance|resultados`.',
+    query: esquemaExportarInforme.innerType(),
+    respuesta: 'csv',
+  },
+  'GET /contabilidad/dj1847': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Reporte de la DJ 1847',
+    descripcion:
+      'Balance de 8 columnas del año comercial `anio` con el código del clasificador SII y el concepto de cada cuenta, el total por código SII y las cuentas con movimientos a las que les falta algo para declararse. La declaración la presenta la empresa en el SII.',
+    query: esquemaDj1847,
+    respuesta: R.ReporteDj1847,
+  },
+  'GET /contabilidad/dj1847/exportar': {
+    etiqueta: 'Contabilidad',
+    resumen: 'Exportar el reporte de la DJ 1847 a Excel',
+    query: esquemaDj1847,
+    respuesta: 'csv',
+  },
+  'GET /flujo/real': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Flujo de caja real por mes',
+    descripcion:
+      'Lo cobrado, pagado a proveedores y gastado sin DTE en los últimos `meses` (12 por omisión), sin los pagos anulados.',
+    query: esquemaReal,
+    respuesta: R.FlujoReal,
+  },
+  'GET /flujo/proyeccion': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Proyección de caja por semana',
+    descripcion:
+      'Parte del saldo de las cuentas activas; suma lo que vence por cobrar y resta lo que vence por pagar, el F29 del mes anterior (si aún no vence) y del mes en curso (con lo registrado hasta hoy) y los gastos recurrentes. Lo vencido cae en la primera semana.',
+    query: esquemaProyeccion,
+    respuesta: R.ProyeccionCaja,
+  },
+  'GET /flujo/resumen': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Esto tienes',
+    descripcion:
+      'Por cobrar, por pagar, saldo en cuentas, IVA del mes y resultado aproximado del mes y del año (ventas netas menos compras netas y gastos sin DTE; sin costo de ventas).',
+    query: esquemaResumen,
+    respuesta: R.ResumenFinanzas,
+  },
+  'GET /flujo/exportar-contador': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Exportación para el contador',
+    descripcion:
+      'Excel con los cobros, pagos y gastos sin DTE del mes, y lo abierto por cobrar y por pagar a hoy.',
+    query: esquemaExportarContador,
+    respuesta: 'csv',
+  },
+  'GET /pagos/antiguedad': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Antigüedad de saldos',
+    descripcion:
+      'Lo abierto por cobrar o por pagar, por contraparte, en tramos por días vencidos: por vencer, 0-30, 31-60, 61-90 y más de 90. Ordenado por lo más vencido.',
+    query: esquemaAntiguedad,
+    respuesta: R.Antiguedad,
+  },
+  'GET /pagos/estado-cuenta': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Estado de cuenta de un cliente o proveedor',
+    descripcion: 'Documentos con saldo, últimos pagos, tramos y los correos a los que se enviaría.',
+    query: esquemaEstadoCuenta,
+    respuesta: R.EstadoCuenta,
+    errores: { 404: 'EMPRESA_NO_EXISTE' },
+  },
+  'POST /pagos/estado-cuenta/enviar': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Enviar el estado de cuenta por correo',
+    descripcion:
+      'Encola un correo al cliente con lo que tiene abierto. Sin `para`, a sus correos DTE activos o, sin ellos, a sus contactos. Queda en el registro de cambios de la empresa.',
+    cuerpo: esquemaEnviarEstadoCuenta,
+    respuesta: R.EstadoCuentaEncolado,
+    errores: { 400: 'SIN_CORREO', 404: 'EMPRESA_NO_EXISTE' },
+  },
+  'POST /pagos/recordatorios': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Recordatorios de cobro en lote',
+    descripcion:
+      'Un correo por cliente con algo vencido (o por los `empresaIds` indicados), con la plantilla del emisor. `simular: true` (por omisión) sólo los arma para revisarlos; `false` los encola. Los clientes sin correo quedan con su motivo.',
+    cuerpo: esquemaRecordatorios,
+    respuesta: R.ResultadoRecordatorios,
+  },
+  'POST /pagos': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Registrar un cobro o un pago',
+    descripcion:
+      'Un cobro se reparte entre documentos emitidos (`dteId`), un pago entre recibidos (`recibidoId`), todos de la misma contraparte. Lo asignado no supera el monto del pago ni el saldo de cada documento; puede quedar una parte sin asignar (anticipo).',
+    cuerpo: esquemaPago,
+    respuesta: R.Pago,
+    errores: {
+      400: 'CONTRAPARTE_DISTINTA, DOCUMENTO_DEL_OTRO_SENTIDO, CUENTA_INACTIVA',
+      404: 'DOCUMENTO_NO_EXISTE',
+      409: 'MONTO_EXCEDE_SALDO',
+    },
+  },
+  'POST /pagos/marcar-pagadas': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Marcar documentos como pagados',
+    descripcion: 'Un pago por documento, por su saldo completo. Los que no tienen saldo se omiten.',
+    cuerpo: esquemaMarcarPagadas,
+    respuesta: R.ResultadoMarcarPagadas,
+  },
+  'POST /pagos/:id/anular': {
+    etiqueta: 'Cobros y pagos',
+    resumen: 'Anular un cobro o un pago',
+    descripcion: 'El pago deja de contar en saldos y cuentas; queda en el historial con su motivo.',
+    cuerpo: esquemaAnulacionPago,
+    respuesta: R.Pago,
+    errores: { 409: 'PAGO_ANULADO' },
+  },
+  'PATCH /recibidos/:id/vencimiento': {
+    etiqueta: 'Recibidos',
+    resumen: 'Vencimiento y categoría de gasto',
+    descripcion:
+      'Cuándo se paga al proveedor (sin esto, se cuenta desde la emisión) y cómo se clasifica el egreso. `null` lo quita.',
+    cuerpo: esquemaVencimientoRecibido,
+    respuesta: R.RecibidoDetalle,
+  },
+  'GET /auditoria': {
+    etiqueta: 'Auditoría',
+    resumen: 'Registro de cambios (auditoría)',
+    descripcion:
+      'Cambios de catálogo y configuración con quién los hizo, del más reciente al más antiguo. La tabla no guarda el emisor: es de toda la instalación. `campos` son los de primer nivel que cambiaron.',
+    query: esquemaFiltroAuditoria.merge(esquemaPaginacion),
+    respuesta: R.pagina(R.RegistroAuditoria, 'PaginaAuditoria'),
+  },
+  'GET /auditoria/tablas': {
+    etiqueta: 'Auditoría',
+    resumen: 'Tablas con registros de auditoría',
+    respuesta: z.array(z.string()),
+  },
   'GET /reportes/panel': {
     etiqueta: 'Reportes',
     resumen: 'Panel de ventas del año',
     descripcion:
-      'Ventas por mes con el mismo mes del año anterior, totales del año frente al mismo tramo del anterior (en el año en curso, de enero a hoy), clientes y productos que más venden, documentos propios por estado, pendientes en el SII y recibidos con plazo de reclamo vigente. Cuentan las facturas, boletas, notas y documentos de exportación de producción que valen (no borradores, descartados, rechazados ni anulados); las notas de crédito restan. Lo emitido sin XML cuenta por cliente, no por producto. Sin `anio`, el año en curso.',
+      'Ventas por mes con el mismo mes del año anterior, totales del año frente al mismo tramo del anterior (en el año en curso, de enero a hoy), clientes y productos que más venden, documentos propios por estado, pendientes en el SII y recibidos con plazo de reclamo vigente. Cuentan las facturas, boletas, notas y documentos de exportación de producción que valen (no borradores, descartados, rechazados ni anulados); las notas de crédito restan. Lo emitido sin XML cuenta por cliente, no por producto. Sin `anio`, el año en curso. Con `periodo` (`AAAA-MM` o `AAAA-T1`…`AAAA-T4`), totales, clientes, productos y margen son de ese mes o trimestre frente al mismo del año anterior. `margen`: venta neta de las líneas con productos que llevan inventario menos su costo según el kardex.',
     query: esquemaConsultaReporte,
     respuesta: R.PanelVentas,
   },

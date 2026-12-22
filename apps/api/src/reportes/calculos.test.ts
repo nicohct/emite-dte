@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MONTOS_CERO, mesesDelAnio, rangosDelAnio, signo } from './calculos';
+import { MONTOS_CERO, mesesDelAnio, rangosDelAnio, rangosDelPeriodo, signo } from './calculos';
 
 describe('signo', () => {
   it('resta las notas de crédito y suma lo demás', () => {
@@ -56,5 +56,28 @@ describe('mesesDelAnio', () => {
       montoTotal: 0,
       anterior: { montoTotal: 12 },
     });
+  });
+});
+
+describe('rangosDelPeriodo', () => {
+  it('un mes cerrado completo frente al mismo mes del año anterior', () => {
+    expect(rangosDelPeriodo('2026-02', '2026-12-21')).toEqual({
+      anio: 2026,
+      actual: { desde: '2026-02-01', hasta: '2026-02-28' },
+      anterior: { desde: '2025-02-01', hasta: '2025-02-28' },
+    });
+  });
+
+  it('el trimestre en curso termina hoy', () => {
+    expect(rangosDelPeriodo('2026-T4', '2026-12-21')).toEqual({
+      anio: 2026,
+      actual: { desde: '2026-10-01', hasta: '2026-12-21' },
+      anterior: { desde: '2025-10-01', hasta: '2025-12-21' },
+    });
+  });
+
+  it('rechaza lo que no es un período', () => {
+    expect(rangosDelPeriodo('2026-13', '2026-12-21')).toBeNull();
+    expect(rangosDelPeriodo('2026-T5', '2026-12-21')).toBeNull();
   });
 });
