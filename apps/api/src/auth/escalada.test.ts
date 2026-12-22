@@ -3,6 +3,7 @@ import { ROLES_BASE } from '@emite-dte/shared';
 import { describe, expect, it } from 'vitest';
 import type { PrismaService } from '../comun/comun.module';
 import { exigirPermisoEmitir } from '../dtes/dtes.service';
+import { IaController } from '../ia/ia.controller';
 import { ApiKeysService } from './api-keys';
 import { conContexto, type Principal } from './contexto';
 import {
@@ -181,7 +182,8 @@ function base() {
       ...tx.usuario,
       findUnique: async ({ where }: { where: { id?: string; email?: string } }) =>
         usuarios.find((u) => (where.id ? u.id === where.id : u.email === where.email)) ?? null,
-      findMany: async () => usuarios,
+      findMany: async (args?: { where?: { rolId?: string } }) =>
+        args?.where?.rolId ? usuarios.filter((u) => u.rolId === args.where?.rolId) : usuarios,
       findFirst: async ({ where }: { where: { id: string; rolId: string } }) =>
         usuarios.find((u) => u.id === where.id && u.rolId === where.rolId) ?? null,
     },
@@ -273,6 +275,48 @@ describe('administración sin escalar (servicios)', () => {
         ),
       ),
     ).toBe('400 NO_SOBRE_SI_MISMO');
+  });
+
+  it('roles: un gestor limitado no edita un rol que tienen usuarios de otras empresas', async () => {
+    const { prisma, usuarios } = base();
+    const svc = new RolesService(prisma);
+    // «Ver ventas» lo tiene un usuario de la empresa A: desde B no se toca.
+    expect(await rechazo(como(gestor([B]), () => svc.actualizar('r-ver', { permisos: [] })))).toBe(
+      '403 SIN_PERMISO_PARA_DAR',
+    );
+    // Tampoco si alguno de sus usuarios ve todas las empresas.
+    usuarios.push({ id: 'u-todas', rolId: 'r-ver', emisoresPermitidos: [] });
+    expect(await rechazo(como(gestor([A]), () => svc.actualizar('r-ver', { permisos: [] })))).toBe(
+      '403 SIN_PERMISO_PARA_DAR',
+    );
+  });
+
+  it('IA: claves y límites de la instalación sólo los cambia un Administrador que ve todas', async () => {
+    const hecho: string[] = [];
+    const ia = new IaController({
+      guardarLimites: async () => hecho.push('limites'),
+      guardarClave: async () => hecho.push('clave'),
+      quitarClave: async () => hecho.push('quitar'),
+      verificarClave: async () => hecho.push('verificar'),
+    } as never);
+    const limites = { mensualUsd: 10, diarioUsd: 1 };
+    for (const quien of [gestor(), gestor([A]), { ...ADMIN, emisores: [A] } as Principal]) {
+      expect(await rechazo(() => como(quien, () => ia.guardarLimites(limites)))).toBe(
+        '403 SIN_PERMISO',
+      );
+      expect(
+        await rechazo(() => como(quien, () => ia.guardarClave('anthropic', { clave: 'x' }))),
+      ).toBe('403 SIN_PERMISO');
+      expect(await rechazo(() => como(quien, () => ia.quitarClave('anthropic')))).toBe(
+        '403 SIN_PERMISO',
+      );
+      expect(await rechazo(() => como(quien, () => ia.verificarClave('anthropic')))).toBe(
+        '403 SIN_PERMISO',
+      );
+    }
+    expect(hecho).toEqual([]);
+    await como(ADMIN, () => ia.quitarClave('anthropic'));
+    expect(hecho).toEqual(['quitar']);
   });
 
   it('API keys: sin permisos ajenos, sin alcances antiguos y sin revocar claves de otra empresa', async () => {

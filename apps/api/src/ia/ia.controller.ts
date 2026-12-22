@@ -11,10 +11,14 @@ import {
 } from './ia.schemas';
 import { IaService } from './ia.service';
 import { Permiso } from '../auth/decoradores';
+import { exigirTodo } from '../auth/escalada';
 
 const esquemaParamProveedor = z.object({ proveedor: esquemaProveedorIa });
 
-/** Configuración y consumo de la IA (ADR-029). Sólo administradores: sin `@Alcance`, el guard exige `admin`. */
+/**
+ * Configuración y consumo de la IA (ADR-029). Las claves y los límites son de toda la instalación:
+ * sólo los cambia un Administrador que ve todas las empresas.
+ */
 @Controller('ia')
 export class IaController {
   constructor(private readonly ia: IaService) {}
@@ -43,12 +47,14 @@ export class IaController {
   @Put('limites')
   @Permiso('administracion:modificar')
   guardarLimites(@Body() cuerpo: unknown) {
+    exigirTodo();
     return this.ia.guardarLimites(validar(esquemaLimitesIa, cuerpo));
   }
 
   @Put('claves/:proveedor')
   @Permiso('administracion:modificar')
   guardarClave(@Param('proveedor') proveedor: string, @Body() cuerpo: unknown) {
+    exigirTodo();
     const p = validar(esquemaParamProveedor, { proveedor }).proveedor;
     return this.ia.guardarClave(p, validar(esquemaClaveIa, cuerpo));
   }
@@ -57,6 +63,7 @@ export class IaController {
   @Permiso('administracion:modificar')
   @HttpCode(204)
   async quitarClave(@Param('proveedor') proveedor: string): Promise<void> {
+    exigirTodo();
     await this.ia.quitarClave(validar(esquemaParamProveedor, { proveedor }).proveedor);
   }
 
@@ -64,6 +71,7 @@ export class IaController {
   @Permiso('administracion:modificar')
   @HttpCode(200)
   verificarClave(@Param('proveedor') proveedor: string) {
+    exigirTodo();
     return this.ia.verificarClave(validar(esquemaParamProveedor, { proveedor }).proveedor);
   }
 }
